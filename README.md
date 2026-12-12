@@ -106,4 +106,4 @@ passes on one and on many threads. See `CLAUDE.md` for the detailed project note
 
 ## License
 
-No license has been chosen yet.
+[MIT](LICENSE) © 2026 niaxinus

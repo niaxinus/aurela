@@ -1,6 +1,6 @@
 # Az Aurela nyelv – specifikáció (élő dokumentum)
 
-> Állapot: **3.6.0** (3.6: párhuzamos listaműveletek `par_map` / `par_filter` / `par_reduce`; 3.5.1: interaktív mód – `aurela` argumentum nélkül; a 3.0 – Aurela Linux 1.0 – után; 3.1: átirányítás `>`, `>>`, `<`, `2>`
+> Állapot: **3.6.0** (3.6: párhuzamos listaműveletek `par_map` / `par_filter` / `par_reduce`; 3.5.1: interaktív mód – `aurela` argumentum nélkül; a 3.0 után; 3.1: átirányítás `>`, `>>`, `<`, `2>`
 > a bash mintájára; 3.5: atomok `:ok`, ennes-minta és őrfeltétel (`when`) a `match`-ben, `cond`,
 > `|>` pipe – az Elixir mintájára –, és hagyományos, C++-szerű aszinkron végrehajtás
 > `async(f, …)` / `t.get()`, lásd: Atomok, Elixirből átvett elemek, Hagyományos aszinkron
@@ -19,8 +19,7 @@
   értékszemantika (copy-on-write)
 - aszinkron működés feladatokkal (`async fn`, `await`), callbackekkel és csatornákkal
 - egy nyelv több célra: ugyanaz a kód natívan, a GPU-n (`gpu.map`) és a Linux kernelben (BPF)
-- rendszerprogramozás: statikus binárisok, rendszerhívások, jelzések – az Aurela Linux
-  felhasználói tere ebben a nyelvben készült
+- rendszerprogramozás: statikus binárisok, rendszerhívások, jelzések
 
 ## Fájlok
 - kiterjesztés: `.aur`, kódolás: UTF-8
@@ -72,7 +71,7 @@ könyvtáraiban, végül az `AURELA_UT` környezeti változó (kettősponttal el
 Az `aurela.toml` a fő fájl könyvtárában vagy egy szülőkönyvtárában áll, az utak hozzá képest
 értendők:
 ```
-# aurela-linux/aurela.toml
+# aurela.toml
 utak = ["konyvtar", "eszkozok"]
 ```
 
@@ -1052,7 +1051,7 @@ eredmeny := await t
   vagy bool. A GPU-n futó függvény a rekordot olvashatja (`e.forras`), továbbadhatja és
   visszaadhatja, de nem hozhat létre újat, nem írhatja a mezőit, és lambdában nem kaphatja el.
   Így ugyanaz a rekordtípus szolgálhat a natív kódban, a GPU-n és a BPF-ben (példa: a tűzfal
-  `szabaly.Esemeny` rekordja, lásd `aurela-linux/tuzfal`):
+  `szabaly.Esemeny` rekordja):
   ```
   packed record Esemeny
       forras: u32
@@ -1097,7 +1096,7 @@ blokkoló hívások (kapcsolódás, fogadás, küldés) nem tartják fel a több
 | `halo.feluletek()`, `halo.felulet_cime(f)`, `halo.mac(f)` | a felületek nevei, IPv4-címe, hardvercíme |
 | `halo.felulet_fel(f)`, `halo.felulet_le(f)`, `halo.cim_beallit(f, cim, elotag)`, `halo.ut_beallit(atjaro)` | `!` – felület be / ki, cím, alapértelmezett útvonal (root) |
 
-Az Aurela Linux erre épülő könyvtárai (`aurela-linux/konyvtar`): `http` (HTTP/1.1-kliens), `json`,
+Erre épülő könyvtárak: `http` (HTTP/1.1-kliens), `json`,
 `kivonat` (SHA-256, SHA-512), `ed25519` (aláírás és ellenőrzés, X25519-kulcscsere), `titkos`
 (ChaCha20-Poly1305, AES-128-GCM, HMAC, HKDF), `tls` (TLS 1.3-kliens tanúsítvány-ellenőrzéssel),
 `x509` (tanúsítványlánc a gyökértárig), `alairas` (RSA, ECDSA, Ed25519), `nagyszam`.
@@ -1176,7 +1175,7 @@ A vezérlő (natív kód): `prog := try bpf.betolt(szuro.szur, "eth0")`, `szuro.
   `k.globalis_sorba()` / `k.helyi_sorba()` az `enqueue`-ban a feladatot a globális / a helyi CPU
   sorába teszi az alapértelmezett időszelettel. A betöltő a futó kernel BTF-jéből építi fel a
   struct_ops térképet (a tagok sorszáma és helye), és linkkel csatolja. Kísérleti: a felület
-  változhat; példa: `aurela-linux/utemezo`
+  változhat
   ```
   @bpf("sched_ext/enqueue")
   fn sorba(k: bpf.Utemezo) -> int

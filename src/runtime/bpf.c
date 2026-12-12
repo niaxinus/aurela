@@ -276,7 +276,7 @@ static long tracepoint_id(const char *kat_nev) {
             fclose(f);
             if (id >= 0) return id;
         }
-        /* a tracefs nincs csatolva (pl. az Aurela Linux initje után): csatoljuk */
+        /* a tracefs nincs csatolva (pl. egy minimális init után): csatoljuk */
         if (mount("tracefs", "/sys/kernel/tracing", "tracefs", 0, NULL) != 0) break;
     }
     return -1;

@@ -23,7 +23,7 @@ fn main()
 
 **Kezdőknek:** [`docs/bevezeto.md`](docs/bevezeto.md) (vagy `aurela bevezeto`) – egy óra alatt
 egy több modulból álló, tesztelt programig. A teljes nyelvleírás: [`docs/nyelv.md`](docs/nyelv.md)
-(`aurela doksi`). Ami ebben a nyelvben készült: az **Aurela Linux** ([`aurela-linux/`](aurela-linux/README.md)).
+(`aurela doksi`).
 
 ## Előfeltételek
 - Rust (cargo) – https://rustup.rs

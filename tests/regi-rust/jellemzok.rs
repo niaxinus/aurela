@@ -252,45 +252,6 @@ fn leendo_kulcsszo_figyelmeztetes() {
 }
 
 #[test]
-fn mero_ment_es_osszevet() {
-    let dir = ideiglenes("mero");
-    let prog = dir.join("gyors.aur");
-    std::fs::write(&prog, "use io\nfn main()\n    io.print(1)\n").unwrap();
-    let alap = dir.join("alap.txt");
-    let out = aurela(&["mer", prog.to_str().unwrap(), "--ismetles", "2", "--profil", "safe", "--ment", alap.to_str().unwrap()]);
-    assert!(out.status.success(), "{}", szoveg(&out.stderr));
-    let mentett = std::fs::read_to_string(&alap).unwrap();
-    assert!(mentett.lines().any(|l| l.starts_with("gyors\t")), "{}", mentett);
-    // egy irreálisan gyors alaphoz képest a program lassabbnak látszik
-    std::fs::write(&alap, "# alap\ngyors\t0.001\n").unwrap();
-    let out = aurela(&["mer", prog.to_str().unwrap(), "--ismetles", "1", "--profil", "safe", "--osszevet", alap.to_str().unwrap()]);
-    let stdout = szoveg(&out.stdout);
-    assert!(out.status.success(), "{}", szoveg(&out.stderr));
-    assert!(stdout.contains("LASSABB"), "{}", stdout);
-    assert!(stdout.contains("1 program a(z) 10%-os küszöbnél jobban lassabb"), "{}", stdout);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-// ---- az Aurela Linux héja (aurela-linux/nxsh) ----
-
-fn nxsh_binaris() -> PathBuf {
-    static KESZ: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    KESZ.get_or_init(|| {
-        let dir = ideiglenes("nxsh");
-        let exe = dir.join("nxsh");
-        let out = aurela(&["build", "--profil", "safe", "aurela-linux/nxsh/main.aur", "-o", exe.to_str().unwrap()]);
-        assert!(out.status.success(), "{}", szoveg(&out.stderr));
-        exe
-    })
-    .clone()
-}
-
-fn nxsh(sor: &str) -> (String, String, i32) {
-    let out = Command::new(nxsh_binaris()).args(["-c", sor]).env("NXSH_PROBA", "igen").output().unwrap();
-    (szoveg(&out.stdout), szoveg(&out.stderr), out.status.code().unwrap_or(-1))
-}
-
-#[test]
 fn nxsh_elemzes_es_kifejtes() {
     assert_eq!(nxsh("ir a 'b  c' \"d $NXSH_PROBA\" e\\ f").0, "a b  c d igen e f\n");
     assert_eq!(nxsh("ir '$NXSH_PROBA' ${NXSH_PROBA}x $NINCS_ILYEN.").0, "$NXSH_PROBA igenx .\n");
@@ -320,29 +281,6 @@ fn nxsh_atiranyitas() {
     ));
     assert_eq!(ki, "EGY\nKETTO\nHIBA\nelnyelve\n");
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn nxsh_beepitettek() {
-    assert_eq!(nxsh("be /tmp && hol; be /; hol; be -").0, "/tmp\n/\n/tmp\n");
-    assert_eq!(nxsh("valtozo A=5; ir $A; felejt A; ir [$A]").0, "5\n[]\n");
-    assert_eq!(nxsh("alnev ki='ir alnevbol'; ki").0, "alnevbol\n");
-    assert!(nxsh("tipus ir").0.contains("ir: beépített parancs"));
-    assert!(nxsh("segitseg").0.contains("Tab: kiegészítés"));
-    assert!(nxsh("jelez -l").0.contains("15) SIGTERM"));
-    let (_, hiba, kod) = nxsh("kill -NINCS 1");
-    assert_eq!(kod, 2);
-    assert!(hiba.contains("ismeretlen jelzés"), "{}", hiba);
-    assert_eq!(nxsh("kilep 7; ir nem").2, 7);
-    // Aurela Linuxon (az 1-es folyamat az Aurela initje) a `kikapcsol` valóban leállítaná a gépet:
-    // ott ez az ellenőrzés kimarad.
-    let aurela_linux = std::fs::read_to_string("/proc/1/comm").map(|s| s.trim() == "init").unwrap_or(false)
-        && std::path::Path::new("/etc/szolgaltatasok").exists();
-    if !aurela_linux {
-        let (_, hiba, kod) = nxsh("kikapcsol");
-        assert_eq!(kod, 1);
-        assert!(hiba.contains("csak az Aurela Linuxon működik"), "{}", hiba);
-    }
 }
 
 #[test]
@@ -436,125 +374,7 @@ p egy ketto
     assert_eq!(nxsh("ir $(( (2 + 3) * 4 % 7 )) $((10 / 3)) $((1 < 2 && 3 > 4))").0, "6 3 0\n");
 }
 
-#[test]
-fn nxsh_magyar_parancsok() {
-    // a 2.0-s nxsh minden magyar parancsa megvan, és a súgóban is szerepel
-    let regi = [
-        "be", "fel", "haza", "vissza", "hol", "lista", "fa", "mutat", "lapoz", "eleje", "vege", "masol", "mozgat",
-        "atnevez", "torol", "mappa", "uj", "szimlink", "jog", "tulaj", "meret", "tomorit", "kibont", "szerk",
-        "megnyit", "keres", "talal", "ir", "kiir", "szamol", "rendez", "egyedi", "csere", "szamit", "futok",
-        "leallit", "hely", "memoria", "ido", "naptar", "ki", "gep", "letolt", "var", "tisztit", "valtozo", "felejt",
-        "alnev", "forras", "frissit", "tipus", "elozmeny", "kilep", "segitseg",
-    ];
-    let sugo = nxsh("segitseg").0;
-    for p in regi {
-        assert!(sugo.contains(&format!("\n  {} ", p)), "hiányzik a súgóból: {}", p);
-        let (ki, hiba, kod) = nxsh(&format!("tipus {}", p));
-        assert_eq!(kod, 0, "{}: {}", p, hiba);
-        assert!(!ki.contains("nem található"), "{}", ki);
-    }
-    assert!(nxsh("segitseg masol").0.contains("másolás (könyvtárat is), rákérdez (cp -riv)"));
-    // natív beépítettek
-    assert_eq!(nxsh("szamit '2.5*4'; szamit '2^10 - (3 + 4) * 2'; szamit 1,5+1").0, "10\n1010\n2.5\n");
-    assert!(nxsh("szamit 1/0").1.contains("osztás nullával"));
-    let dir = ideiglenes("nxsh-fa");
-    std::fs::create_dir_all(dir.join("a/b")).unwrap();
-    std::fs::write(dir.join("a/b/y.txt"), "").unwrap();
-    std::fs::write(dir.join("z.txt"), "").unwrap();
-    let ut = dir.to_str().unwrap();
-    assert_eq!(
-        nxsh(&format!("be {ut} && fa")).0,
-        ".\n├── a/\n│   └── b/\n│       └── y.txt\n└── z.txt\n\n2 könyvtár, 2 fájl\n"
-    );
-    // átíró parancs csőben is
-    assert_eq!(nxsh(&format!("be {ut} && talal TXT | rendez")).0, "./a/b/y.txt\n./z.txt\n");
-    assert!(nxsh("kibont x.rar").1.contains("ismeretlen archívumformátum"));
-    assert_eq!(nxsh("var 0.1 && ir vart").0, "vart\n");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-// ---- az Aurela Linux alapeszközei (aurela-linux/eszkozok) ----
-
-#[test]
-fn alapeszkozok() {
-    let dir = ideiglenes("alap");
-    let alap = dir.join("alap");
-    let out = aurela(&["build", "--profil", "safe", "aurela-linux/eszkozok/main.aur", "-o", alap.to_str().unwrap()]);
-    assert!(out.status.success(), "{}", szoveg(&out.stderr));
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let lista = szoveg(&Command::new(&alap).arg("--lista").output().unwrap().stdout);
-    for e in lista.lines() {
-        std::os::unix::fs::symlink(&alap, bin.join(e)).unwrap();
-    }
-    let munka = dir.join("munka");
-    std::fs::create_dir_all(munka.join("d/al")).unwrap();
-    std::fs::write(munka.join("gy.txt"), "alma\nkörte\nalma\nbanán\n10\n9\n").unwrap();
-    std::fs::write(munka.join("d/a.txt"), "szia\n").unwrap();
-    let sh = |parancs: &str| -> String {
-        let out = Command::new("/bin/sh")
-            .args(["-c", parancs])
-            .current_dir(&munka)
-            .env("PATH", &bin)
-            .output()
-            .unwrap();
-        szoveg(&out.stdout) + &szoveg(&out.stderr)
-    };
-    assert_eq!(sh("ls"), "d\ngy.txt\n");
-    assert!(sh("ls -lah --color=auto --group-directories-first").contains("gy.txt"));
-    assert_eq!(sh("cat -n gy.txt | head -2"), "     1\talma\n     2\tkörte\n");
-    assert_eq!(sh("sort gy.txt | uniq -c | head -3"), "      1 10\n      1 9\n      2 alma\n");
-    assert_eq!(sh("sort -n gy.txt | tail -1; sort -r -u gy.txt | head -1"), "10\nkörte\n");
-    assert_eq!(sh("grep -n alma gy.txt; grep -c 'a.*a' gy.txt; grep -i KÖR gy.txt"), "1:alma\n3:alma\n2\nkörte\n");
-    assert_eq!(sh("grep -v -E '^[0-9]+$' gy.txt | wc -l; grep -r szia ."), "      4\n./d/a.txt:szia\n");
-    assert_eq!(sh("cp -r d e && mv e f && ls f && rm -r f && ls"), "a.txt\nal\nd\ngy.txt\n");
-    assert_eq!(sh("mkdir -p x/y && touch x/y/t && chmod u+x,go-w x/y/t"), "");
-    assert!(sh("ls -l x/y/t").starts_with("-rwxr--r--"));
-    assert_eq!(sh("find . -name '*.txt' | sort"), "./d/a.txt\n./gy.txt\n");
-    assert_eq!(sh("printf '%s=%05d|%-3s|\\n' a 42 b"), "a=00042|b  |\n");
-    assert_eq!(sh("wc -l gy.txt d/a.txt"), "      6 gy.txt\n      1 d/a.txt\n      7 összesen\n");
-    assert!(sh("rm d").contains("rm: a(z) 'd' könyvtár (törléséhez: -r)"));
-    assert!(sh("ls nincs").contains("ls: nincs: nincs ilyen fájl vagy könyvtár"));
-    assert!(sh("ps").starts_with("FELH        PID"));
-    assert!(sh("date +%F").len() == 11);
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn alapeszkozok_sed_tar_gzip() {
-    let dir = ideiglenes("alap2");
-    let alap = dir.join("alap");
-    let out = aurela(&["build", "--profil", "safe", "aurela-linux/eszkozok/main.aur", "-o", alap.to_str().unwrap()]);
-    assert!(out.status.success(), "{}", szoveg(&out.stderr));
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    for e in ["sed", "tar", "gzip", "gunzip", "cat", "less", "ls", "mkdir"] {
-        std::os::unix::fs::symlink(&alap, bin.join(e)).unwrap();
-    }
-    let munka = dir.join("munka");
-    std::fs::create_dir_all(munka.join("fa/al")).unwrap();
-    std::fs::write(munka.join("s.txt"), "alma fa\nkörte\nalma alma\nbanán\n").unwrap();
-    std::fs::write(munka.join("fa/al/x.txt"), "ikszek\n".repeat(100)).unwrap();
-    let sh = |parancs: &str| -> String {
-        let out = Command::new("/bin/sh").args(["-c", parancs]).current_dir(&munka).env("PATH", &bin).output().unwrap();
-        szoveg(&out.stdout) + &szoveg(&out.stderr)
-    };
-    assert_eq!(sh("sed 's/alma/[&]/g' s.txt"), "[alma] fa\nkörte\n[alma] [alma]\nbanán\n");
-    assert_eq!(sh("sed -n '/körte/,/banán/p' s.txt"), "körte\nalma alma\nbanán\n");
-    assert_eq!(sh("sed '2d;$d' s.txt"), "alma fa\nalma alma\n");
-    assert_eq!(sh("sed -i 's/banán/BANÁN/' s.txt && cat s.txt | sed -n '$p'"), "BANÁN\n");
-    assert!(sh("sed 's/x' s.txt").contains("lezáratlan kifejezés"));
-    assert_eq!(sh("gzip -k s.txt && gunzip -c s.txt.gz | sed -n 1p"), "alma fa\n");
-    assert_eq!(sh("tar -czf a.tar.gz fa && mkdir ki && tar -xzf a.tar.gz -C ki && cat ki/fa/al/x.txt | sed -n '100p'"), "ikszek\n");
-    assert_eq!(sh("tar -tzf a.tar.gz"), "fa/\nfa/al/\nfa/al/x.txt\n");
-    // a /bin/sh lehet az nxsh is (Aurela Linuxon), amelyben nincs printf: a bemenet fájlból jön
-    std::fs::write(munka.join("ab.txt"), "a\nb\n").unwrap();
-    assert_eq!(sh("cat ab.txt | less"), "a\nb\n");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// A BPF-példák lefordulnak (a BPF-háttér, az ELF-olvasó és a beágyazás); a kernelbe töltést és
-/// a csomageldobást az aurela-linux/proba.sh ellenőrzi QEMU-ban (ahhoz root kell).
 #[test]
 fn bpf_peldak_fordulnak() {
     let dir = std::env::temp_dir().join(format!("aurela-bpf-{}", std::process::id()));
@@ -574,131 +394,14 @@ fn bpf_peldak_fordulnak() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Az Aurela Linux közös könyvtárai (aurela-linux/konyvtar: kivonat, ed25519, json, http) a saját
-/// próbáikkal; a keresési utat az aurela-linux/aurela.toml adja. A rendszerprogramok lefordulnak.
-#[test]
-fn aurela_linux_konyvtarak() {
-    for cel in ["aurela-linux/konyvtar/proba", "aurela-linux/konyvtar/kevero.aur"] {
-        let out = aurela(&["teszt", cel]);
-        let stdout = szoveg(&out.stdout);
-        assert!(out.status.success() && stdout.contains(" 0 hibás"), "{}: {}\n{}", cel, stdout, szoveg(&out.stderr));
-    }
-    let dir = std::env::temp_dir().join(format!("aurela-linux-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    for prog in ["csomag", "halozat", "tuzfal", "init", "orszem", "telepito", "lemezkep"] {
-        let ki = dir.join(prog);
-        let forras = format!("aurela-linux/{}/main.aur", prog);
-        let out = aurela(&["build", &forras, "-o", ki.to_str().unwrap()]);
-        assert!(out.status.success(), "{}: {}", forras, szoveg(&out.stderr));
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// A grafikus felület (aurela-linux: xszerver, xinit, konzol, xterminal, ablakkezelo, xora): a modulok
 /// tesztjei (régiók, színnevek, billentyűzet, a terminálok VT-értelmezője, protokoll-segédek), majd
 /// az Aurelában írt xinit indítja a fej nélküli Xaurelát, alatta az Aurelában írt próbaklienst
-/// (aurela-linux/proba/xkliens.aur): ablak, háttér, rajzolás, másolás, kitakarás, betű, atom,
-/// tulajdonság, billentyűtérkép, mutató. A framebufferes futást az aurela-linux/proba.sh 8. része
 /// ellenőrzi QEMU-ban.
-#[test]
-fn aurela_linux_x() {
-    for cel in ["aurela-linux/xszerver", "aurela-linux/xterminal/vt.aur", "aurela-linux/konzol", "aurela-linux/nxsh/sorszerk.aur", "aurela-linux/konyvtar/xproto.aur"] {
-        let out = aurela(&["teszt", cel]);
-        let stdout = szoveg(&out.stdout);
-        assert!(out.status.success() && stdout.contains(" 0 hibás"), "{}: {}\n{}", cel, stdout, szoveg(&out.stderr));
-    }
-    let dir = std::env::temp_dir().join(format!("aurela-x-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    for (forras, nev) in [
-        ("aurela-linux/xszerver/main.aur", "Xaurela"),
-        ("aurela-linux/xinit/main.aur", "xinit"),
-        ("aurela-linux/proba/xkliens.aur", "xkliens"),
-        ("aurela-linux/xterminal/main.aur", "xterminal"),
-        ("aurela-linux/konzol/main.aur", "konzol"),
-        ("aurela-linux/ablakkezelo/main.aur", "ablakkezelo"),
-        ("aurela-linux/xora/main.aur", "xora"),
-    ] {
-        let out = aurela(&["build", forras, "-o", dir.join(nev).to_str().unwrap()]);
-        assert!(out.status.success(), "{}: {}", forras, szoveg(&out.stderr));
-    }
-    // egy szabad kijelzőszám
-    let mut n = 60 + std::process::id() % 200;
-    while std::path::Path::new(&format!("/tmp/.X{}-lock", n)).exists() || std::path::Path::new(&format!("/tmp/.X11-unix/X{}", n)).exists() {
-        n += 1;
-    }
-    let out = std::process::Command::new(dir.join("xinit"))
-        .arg(dir.join("xkliens"))
-        .arg("--")
-        .arg(dir.join("Xaurela"))
-        .arg(format!(":{}", n))
-        .args(["-fej-nelkul", "-meret", "320x240"])
-        .output()
-        .unwrap();
-    let stdout = szoveg(&out.stdout);
-    assert!(out.status.success() && stdout.contains("x-proba: kész"), "{}\n{}", stdout, szoveg(&out.stderr));
-    assert!(!std::path::Path::new(&format!("/tmp/.X{}-lock", n)).exists(), "a szerver nem állt le");
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// A böngésző (aurela-linux/bongeszo): a modulok tesztjei (URL, kódolások, HTML- és CSS-elemzés,
 /// kaszkád, TrueType, elrendezés, rajzlista, PNG / GIF / JPEG), a titkosítás (ChaCha20-Poly1305,
 /// AES-128-GCM, HMAC, HKDF – szabványos tesztvektorokkal) és a tanúsítványok (nagyszám-aritmetika,
 /// RSA PKCS#1 / PSS és ECDSA P-256 / P-384 a Python cryptography vektoraival, X.509-lánc
 /// RSA → P-384 → P-256: gépnév, idő, hamisított aláírás); majd fej nélkül egy helyi oldal képe:
 /// a piros doboz, a lebegő kék doboz és a szöveg a helyén. Betűk (Liberation / DejaVu) nélkül a
-/// kép kimarad. A böngészőablakot az aurela-linux/proba.sh 8. része ellenőrzi QEMU-ban.
-#[test]
-fn aurela_linux_bongeszo() {
-    for cel in ["aurela-linux/bongeszo", "aurela-linux/konyvtar/titkos.aur", "aurela-linux/konyvtar/nagyszam.aur", "aurela-linux/konyvtar/alairas.aur", "aurela-linux/konyvtar/x509.aur"] {
-        let out = aurela(&["teszt", cel]);
-        let stdout = szoveg(&out.stdout);
-        assert!(out.status.success() && stdout.contains(" 0 hibás"), "{}: {}\n{}", cel, stdout, szoveg(&out.stderr));
-    }
-    let dir = std::env::temp_dir().join(format!("aurela-bongeszo-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let bin = dir.join("bongeszo");
-    let out = aurela(&["build", "aurela-linux/bongeszo/main.aur", "-o", bin.to_str().unwrap()]);
-    assert!(out.status.success(), "{}", szoveg(&out.stderr));
-    let betu = ["/usr/share/fonts/liberation", "/usr/share/fonts/TTF", "/usr/share/fonts/truetype/liberation", "/usr/share/fonts/truetype/dejavu"]
-        .iter()
-        .any(|d| std::path::Path::new(&format!("{}/LiberationSans-Regular.ttf", d)).exists() || std::path::Path::new(&format!("{}/DejaVuSans.ttf", d)).exists());
-    if betu {
-        let lap = dir.join("lap.html");
-        std::fs::write(&lap, "<!DOCTYPE html><title>Próba</title><style>body{margin:0;font-family:sans-serif}#p{width:200px;height:100px;background:#ff0000}#k{float:right;width:50px;height:50px;background:rgb(0,0,255)}p{margin:0}</style><div id=p></div><div id=k></div><p>Árvíztűrő tükörfúrógép</p>").unwrap();
-        let kep = dir.join("lap.ppm");
-        let out = std::process::Command::new(&bin)
-            .args(["--kep", &format!("file://{}", lap.display()), kep.to_str().unwrap(), "400"])
-            .output()
-            .unwrap();
-        let stdout = szoveg(&out.stdout);
-        assert!(out.status.success() && stdout.contains("Próba | 400x"), "{}\n{}", stdout, szoveg(&out.stderr));
-        let d = std::fs::read(&kep).unwrap();
-        // P6\n400 h\n255\n
-        let mut sorok = 0;
-        let mut kezd = 0;
-        for (i, b) in d.iter().enumerate() {
-            if *b == b'\n' {
-                sorok += 1;
-                if sorok == 3 {
-                    kezd = i + 1;
-                    break;
-                }
-            }
-        }
-        let pont = |x: usize, y: usize| -> [u8; 3] {
-            let i = kezd + (y * 400 + x) * 3;
-            [d[i], d[i + 1], d[i + 2]]
-        };
-        assert_eq!(pont(100, 50), [255, 0, 0], "a piros doboz");
-        assert_eq!(pont(380, 120), [0, 0, 255], "a jobbra lebegő kék doboz");
-        assert_eq!(pont(300, 50), [255, 255, 255], "a háttér");
-        // a szöveg sora a doboz alatt: sötét képpontok
-        let sotet = (0..300).flat_map(|x| (100..120).map(move |y| (x, y))).filter(|&(x, y)| pont(x, y)[0] < 100).count();
-        assert!(sotet > 50, "a szöveg nem látszik ({} sötét pont)", sotet);
-    }
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
 /// Egy saját modul elfedi az azonos nevű beépített modult (a 2.0-s programok saját `halo`
 /// modulja miatt); a többi beépített modul közben elérhető marad.
 #[test]

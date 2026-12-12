@@ -479,6 +479,3 @@ Neovimhez és Helixhez a nyelvleírásban.
 - *BPF*: `@bpf("xdp")` – Aurela-kód a Linux kernelben (csomagszűrő, nyomkövetés, LSM);
 - *Külső (C) függvények*: `unsafe module` és `extern`.
 
-Teljes rendszer Aurelában: az **Aurela Linux** (`aurela-linux/`) initje, parancsértelmezője,
-alapeszközei, csomagkezelője, tűzfala és telepítője is ezen a nyelven készült – jó olvasmány,
-ha nagyobb programok szerkezetére vagy kíváncsi.

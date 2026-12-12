@@ -1,11 +1,9 @@
-> **4.0.0:** a fordító C++-ban készül (`src/fordito/`), lásd `CLAUDE.md`. Az alábbi szöveg a 3.5-ös Rust-változaté.
-
 # Aurela
 
-Saját, natívra forduló programnyelv. Behúzás alapú szintaxis, statikus típusok
-típuskikövetkeztetéssel, modulorientált felépítés. A fordító Rustban készül és
-LLVM IR-t generál, amiből az `nxcc` hardverre hangolt fordító
-(ha nincs telepítve: `clang`, az nxcc mintájára összeállított flag-ekkel) készít natív binárist.
+Aurela is a statically typed, natively compiled programming language with indentation-based syntax,
+type inference and a module-oriented design (modules instead of classes). The compiler (version
+**4.0.0**) is written in C++23 and emits LLVM IR, which is turned into a native binary by
+`nxcc` (if installed) or plain `clang`.
 
 ```
 module main
@@ -21,109 +19,91 @@ fn main()
     io.print(fib(n))
 ```
 
-**Kezdőknek:** [`docs/bevezeto.md`](docs/bevezeto.md) (vagy `aurela bevezeto`) – egy óra alatt
-egy több modulból álló, tesztelt programig. A teljes nyelvleírás: [`docs/nyelv.md`](docs/nyelv.md)
-(`aurela doksi`).
+> Language keywords are English (`fn`, `record`, `enum`, `match`, ...), while the standard library
+> module names, error messages and most documentation are Hungarian (`rendszer`, `halo`, `bajtok`, ...).
 
-## Előfeltételek
-- Rust (cargo) – https://rustup.rs
-- clang / LLVM (tesztelve: 22.1), SPIR-V backenddel a GPU-kódhoz; `ld.lld` a ThinLTO-hoz
-- ajánlott: `nxcc` (tesztelve: 1.1.0) – ha a `PATH`-ban van, az Aurela automatikusan ezt használja
-- GPU-hoz (opcionális): OpenCL 2.1+ meghajtó SPIR-V támogatással (pl. Mesa rusticl);
-  nélküle a `gpu` modul a CPU-szálakon fut
+## Features
 
-## Telepítés
-```
-./telepit.sh               # telepítés / frissítés (sudo nélkül)
-./telepit.sh --eltavolit   # eltávolítás
-```
-- az `aurela` parancs a `~/.cargo/bin` könyvtárba kerül (`cargo install`); a futtatókörnyezet és a
-  nyelvi leírás a fordítóba van ágyazva, így bármelyik könyvtárból önállóan működik
-- szintaxiskiemelés és szóközös behúzás `.aur` fájlokhoz: Kate, Sublime Text, vim, micro
-  (a fájlok forrása: `editors/`)
+- Indentation-based blocks, no colons; static types with inference (`x := 1`)
+- Records, enums with exhaustive `match`, tuples, generics with constraints, string interpolation (`$"..{x}.."`)
+- Automatic reference counting with copy-on-write value semantics
+- Error handling with `T!`, `try` and `else`
+- `async fn` / `await` / `Task[T]` on a multi-threaded scheduler, channels, plus a C++-style `async(f, ...)` with `get()` / `wait()`
+- Atoms (`:ok`), tuple patterns and `when` guards, `cond` and the `|>` pipe, borrowed from Elixir
+- Bash-style output redirection for a single statement: `expr > "file"`, `>>`, `<`, `2>`
+- Parallel list operations: `par_map`, `par_filter`, `par_reduce`
+- One language for several targets: native code, GPU kernels (`gpu.map`, via SPIR-V and OpenCL) and
+  Linux kernel BPF programs (`@bpf("xdp")`, tracepoints, LSM, sched_ext)
+- Fixed-width integers (`u8` ... `u64`, `i8` ... `i32`, `f32`) with checked overflow, `packed record`
+- C interop through `unsafe module` and `extern`
+- Built-in test blocks (`test "name"`), formatter, doc generator, REPL, language server
 
-## Használat
+## Requirements
+
+- A C++23 compiler (`g++`) and `make`-free shell build (`build.sh`)
+- `clang` / LLVM (tested with 22.1), with a SPIR-V backend for GPU code and `ld.lld` for ThinLTO
+- Optional: `nxcc` (used automatically when on `PATH`), an OpenCL 2.1+ driver with SPIR-V support
+  (e.g. Mesa rusticl) for the GPU, `musl-clang` / `musl-gcc` for `--statikus` builds, `bpftool` for BPF work
+- Linux x86-64
+
+## Build
+
+```sh
+./build.sh          # produces build/aurela
+./test.sh           # full test suite (long)
 ```
-aurela uj projekt                    # új projekt (main.aur, README.md, .gitignore)
-aurela run main.aur [argumentumok]   # fordítás és futtatás
-aurela build main.aur -o program     # natív bináris
+
+Run a single area while developing, for example the language feature tests:
+
+```sh
+build/aurela teszt tests/jellemzok
+```
+
+## Usage
+
+```sh
+aurela                          # interactive mode (REPL)
+aurela run examples/fib.aur     # compile and run
+aurela build main.aur -o prog   # native binary
 aurela build main.aur --profil size --hordozhato --vedett
-aurela ir main.aur                   # a generált LLVM IR
-aurela doksi                         # nyelvi leírás (lapozóval)
-aurela --verzio                      # verzió + a natív háttér (nxcc / clang)
+aurela ir main.aur              # print the generated LLVM IR
+aurela teszt tests/jellemzok    # run the test blocks of a file or directory
+aurela mer examples             # benchmark; --cpp compares against C++
+aurela fmt --ellenoriz src      # check formatting
+aurela uj myproject             # new project skeleton
+aurela doksi                    # language reference (pager)
+aurela bevezeto                 # beginner tutorial
+aurela lsp                      # language server (stdio)
 ```
 
-### Natív fordítás (2.0)
-A `build` és a `run` (a forrásfájl előtt) ugyanazokat a kapcsolókat fogadja, az nxcc mintájára:
+Build profiles (`--profil`): `safe` (`-O2`), `max` (default, `-O3`, tuned to the host CPU, ThinLTO),
+`fast` (`max` + `-ffast-math`), `size` (`-Oz`), `debug` (`-O0`, ASan + UBSan). Other flags:
+`--hordozhato` (generic x86-64 instead of the host CPU), `--vedett` (anti-reverse-engineering
+hardening), `--statikus` (static musl binary).
 
-| kapcsoló | jelentés |
+## Documentation
+
+- [`docs/bevezeto.md`](docs/bevezeto.md): tutorial, from zero to a tested multi-module program in about an hour
+- [`docs/nyelv.md`](docs/nyelv.md): the language reference (also embedded in the compiler: `aurela doksi`)
+- [`docs/tanulmany.html`](docs/tanulmany.html): why Linux + BPF rather than a custom kernel
+- [`examples/`](examples): small programs for each feature (`fib`, `adatok`, `async`, `gpu`, `elixir`, `parhuzamos`, `zlib`, ...)
+
+## Repository layout
+
+| path | contents |
 |---|---|
-| `--profil safe` | `-O2` |
-| `--profil max` | alap: `-O3`, a gép CPU-jára hangolva (`-march`), ThinLTO, `--gc-sections` |
-| `--profil fast` | `max` + `-ffast-math` (a lebegőpontos eredmények eltérhetnek) |
-| `--profil size` | `-Oz`, a lehető legkisebb (strippelt) bináris |
-| `--profil debug` | `-O0`, hibakeresési adatok, AddressSanitizer + UBSan |
-| `--hordozhato` | általános x86-64 szint a pontos CPU helyett – más gépen is fut |
-| `--vedett[=max]` | visszafejtés elleni védelem (szimbólumok, metaadatok eltávolítása) |
+| `src/fordito/` | the compiler: lexer, parser, type checker, code generator, GPU and BPF back ends, driver, formatter, REPL, LSP |
+| `src/runtime/` | the C runtime linked into programs (ARC and containers, scheduler, I/O, GPU, BPF loader) |
+| `tests/` | feature tests (`jellemzok`), error-message tests (`hibak`), C++ unit tests (`egyseg`) |
+| `tools/` | benchmarks (`meres`), regression programs, editor syntax files (Kate, Sublime Text, vim, micro), reference compiler |
+| `archive/3.5.0-rust/` | the previous Rust implementation (3.5.0), kept as the port's reference |
 
-Ha az `nxcc` telepítve van, az Aurela neki adja tovább ezeket (`--nx-profile`, `--nx-portable`,
-`--nx-harden`); különben a `clang`-ot hívja a fenti flag-ekkel. A GPU-kód (SPIR-V) mindig `clang`-gal készül.
+## Status
 
-Környezeti változók: `AURELA_CC` (natív fordító; `nxcc*` nevű esetén nxcc-módban hívja),
-`AURELA_PROFIL` (alapprofil), `AURELA_SZALAK` (szálak száma), `AURELA_GPU=0` (GPU kikapcsolása),
-`AURELA_DEBUG_ARC=1` (szivárgásszámláló).
+The C++ 4.0.0 compiler is a port of the Rust 3.5.0 / 3.6.0 compiler. Its output is checked byte for byte
+against the reference on hundreds of programs (`tools/ir_osszevet.py`), and the language feature suite
+passes on one and on many threads. See `CLAUDE.md` for the detailed project notes (in Hungarian).
 
-### Példák a repóból
-```
-aurela run examples/fib.aur
-aurela run examples/modulok/main.aur # többmodulos példa
-aurela run examples/adatok.aur       # rekordok, listák, értékszemantika
-aurela run examples/fuggvenyek.aur   # lambdák, closure-ök, callbackek
-aurela run examples/async.aur        # async/await, párhuzamos feladatok, időzítők
-aurela run examples/hibakezeles.aur  # T!, try, else
-aurela run examples/szotar.aur       # szótárak
-aurela run examples/szabvany.aur     # stringek, listák, math
-aurela run examples/gpu.aur          # GPU: map / reduce
-aurela run examples/bitek.aur        # bit modul (CPU-n és GPU-kernelben)
-aurela run examples/atiranyitas.aur  # 3.1: átirányítás, mint a bash-ban (> >> < 2>)
-aurela run examples/elixir.aur       # 3.5: atomok (:ok), ennes-minta, when, cond, |> pipe
-aurela run examples/hagyomanyos_async.aur  # 3.5: C++-szerű async(f, …), get / wait / wait_for
+## License
 
-# parancssori program: bitfordító „titkosító” (kétszer futtatva visszaállít)
-aurela build examples/bitfordito.aur -o bitfordito
-./bitfordito titok.pdf titok.bin
-```
-
-## Felépítés
-| fájl | feladat |
-|---|---|
-| `src/loader.rs` | modulok betöltése, `use` → fájl, körkörös import felismerése |
-| `src/lexer.rs` | tokenizálás, behúzásból `INDENT`/`DEDENT` tokenek |
-| `src/parser.rs` | rekurzív leszálló parser → AST (`src/ast.rs`) |
-| `src/typeck.rs` | típusellenőrzés, névfeloldás → típusos AST (`src/tast.rs`) |
-| `src/codegen.rs` | típusos AST → LLVM IR szöveg |
-| `src/bitops.rs` | a `bit` modul műveletei LLVM IR-ként (közös a CPU- és a GPU-kódnak) |
-| `src/gpu.rs` | GPU-kernelek: ellenőrzés és SPIR-V-re szánt LLVM IR |
-| `src/driver.rs` | fordítási folyamat, profilok, nxcc / clang hívása (CPU-kód), clang (SPIR-V) |
-| `runtime/` | futtatókörnyezet rétegenként: `mag.c` (atomi ARC, COW, stringek, listák, szótárak, kiírás), `async.c` (többszálú feladatütemező, időzítők), `io.c` (fájlok, külső programok), `gpu.c` (OpenCL); közös fejléc: `aurela_rt.h` |
-| `src/main.rs` | parancssori felület |
-
-Nyelvi leírás: [docs/nyelv.md](docs/nyelv.md). Tesztek: `cargo test`.
-
-További parancsok (3.0): `aurela teszt [fájl | könyvtár]` a forrásban lévő `test "név"` blokkokat
-futtatja; `aurela mer` a `meres/` mérőkészletét méri (`--osszevet meres/alap-2.0.txt` a 2.0-hoz
-hasonlít); `aurela build --statikus` musl-lel szerkesztett statikus binárist készít.
-
-## Ütemterv
-1. ✅ Alapok – `int`, függvények, `if`/`while`, `io.print`, natív bináris
-2. ✅ Típusellenőrző + kikövetkeztetés, `bool`/`float`/`string`, `:=` deklaráció
-3. ✅ Modulrendszer: több fájl, `use`/`as`/`(nevek)`, `pub`, konstansok, privát modulállapot
-4. ✅ Rekordok, listák, string-műveletek, pont-szintaxis; ARC + copy-on-write futtatókörnyezet (C)
-5. ✅ Függvények értékként, lambdák (`x => ...`), záró blokk-lambda, érték szerinti closure, `map`/`filter`/`reduce`/`each`
-6. ✅ `async fn` / `await` / `Task[T]`, többszálú ütemező (stackful coroutine-ok), atomi ARC, modulállapot-zár, `ido` / `fajl` / `io.sor`
-7. ✅ `for` / `break` / `continue`, UTF-8 stringek, string- és listafüggvények, `math`, hibakezelés (`T!`, `try`, `else`), szótár (`{K: V}`)
-8. ✅ GPU: `gpu.map` / `gpu.reduce` – a lambdából OpenCL-kernel (LLVM → SPIR-V), `Task`-kal; CPU-s visszaesés
-9. ✅ `rendszer` modul: külső programok indítása (`indit` / `fut` / `leallit`), futtatása és kimenetük beolvasása (`futtat`, `kimenet`)
-10. ✅ **2.0** – natív fordítás az `nxcc`-vel (vagy clang-gal az nxcc mintájára): profilok (`safe` / `max` / `fast` / `size` / `debug`), `--hordozhato`, `--vedett`
-11. ✅ **3.1** – átirányítás a bash mintájára egy utasítás idejére: `kif > "f"` (felülír), `>>` (hozzáfűz), `< "f"` (bemenet), `2>` / `2>>` (hibakimenet); kifejezésben a `<` / `>` összehasonlítás marad
-12. ✅ **3.5** – az Elixir mintájára: atom típus (`:ok`, a neve az értéke), ennes-minta és őrfeltétel (`when`) a `match`-ben, `cond`, `|>` pipe; hagyományos, C++-szerű aszinkron végrehajtás: `async(f, …)` / `async(:halasztott, f, …)` bármely függvénnyel, `t.get()` / `wait()` / `wait_for(ms)` / `kesz()` bármely függvényben
+No license has been chosen yet.

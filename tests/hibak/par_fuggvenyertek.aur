@@ -1,0 +1,4 @@
+# hiba: 4:23: ez a függvény nem futtatható párhuzamosan: függvényérték hívása
+fn main()
+    g := (x: int) => x + 1
+    ys := [1].par_map(x => g(x))

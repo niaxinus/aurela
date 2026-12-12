@@ -1,0 +1,4 @@
+# hiba: 2:1: nem található a(z) 'nincs.ilyen' modul
+use nincs.ilyen
+fn main()
+    return

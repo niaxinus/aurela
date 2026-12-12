@@ -1,0 +1,5 @@
+# hiba: 5:19: az átirányítás célja fájlnév (string) kell legyen, nem int
+use io
+
+fn main()
+    io.print(1) > 42

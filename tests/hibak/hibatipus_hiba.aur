@@ -1,0 +1,7 @@
+# hiba: 5:17: típushiba: 'A' várt, de 'string' van
+enum A
+    X
+fn f() -> int!A
+    return hiba("szöveg")
+fn main()
+    return

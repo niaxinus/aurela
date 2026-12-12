@@ -1,0 +1,4 @@
+# hiba: 4:14: lezáratlan { a szövegben
+fn main()
+    x := 1
+    s := $"a {x"

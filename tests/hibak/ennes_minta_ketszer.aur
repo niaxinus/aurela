@@ -1,0 +1,5 @@
+# hiba: 4:13: a(z) 'a' név kétszer szerepel a mintában
+fn main()
+    match (1, 2)
+        (a, a) => return
+        _ => return

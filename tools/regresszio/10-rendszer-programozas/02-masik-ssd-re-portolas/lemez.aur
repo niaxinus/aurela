@@ -1,0 +1,132 @@
+module lemez
+use futtato
+use seged (kozott, egesz, sorok, meret, forras_eszkoz, forras_alkotet)
+
+# Lemezek és a futó rendszer felismerése, biztonsági ellenőrzések. Itt minden csak olvas.
+
+pub const ESP_MIB = 4096
+
+pub record Particio
+    nev: string          # nvme0n1p1
+    fstype: string
+    meret: int
+    csatolva: string     # csatolási pont, "[SWAP]", vagy ""
+
+pub record Lemez
+    ut: string           # /dev/nvme0n1
+    meret: int
+    modell: string
+    particiok: [Particio]
+
+pub record Forras
+    lemez: string        # /dev/nvme1n1
+    btrfs: string        # /dev/nvme1n1p2
+    esp: string          # /dev/nvme1n1p1
+    gyoker_alkotet: string   # @
+    btrfs_uuid: string
+    btrfs_partuuid: string
+    esp_uuid: string
+    esp_partuuid: string
+    foglalt: int         # a btrfs foglalt része (bájt)
+    esp_foglalt: int
+
+# /dev/nvme0n1 + 2 → /dev/nvme0n1p2,  /dev/sda + 2 → /dev/sda2
+pub fn particio_ut(lemez_ut: string, n: int) -> string
+    utolso := lemez_ut[len(lemez_ut) - 1]
+    if "0123456789".tartalmaz(utolso)
+        return lemez_ut + "p" + string(n)
+    return lemez_ut + string(n)
+
+fn mezo(sor: string, nev: string) -> string
+    # lsblk -P kimenet: NAME="x" TYPE="y" ...  (a szóköz megkülönbözteti a TYPE-ot az FSTYPE-tól)
+    return kozott(" " + sor, " " + nev + "=\"", "\"")
+
+pub async fn beolvas(ut: string) -> Lemez!
+    tipus := try await futtato.kerdez("lsblk", ["-dno", "TYPE", ut])
+    if tipus.levag() != "disk"
+        return hiba(ut + " nem teljes lemez (típus: " + tipus.levag() + ")")
+    ki := try await futtato.kerdez("lsblk", ["-bnPo", "NAME,TYPE,FSTYPE,SIZE,MOUNTPOINT,MODEL", ut])
+    l := Lemez(ut: ut, meret: 0, modell: "", particiok: [])
+    for sor in sorok(ki)
+        if mezo(sor, "TYPE") == "disk"
+            l.meret = egesz(mezo(sor, "SIZE"))
+            l.modell = mezo(sor, "MODEL").levag()
+        else
+            l.particiok.push(Particio(nev: mezo(sor, "NAME"), fstype: mezo(sor, "FSTYPE"),
+                meret: egesz(mezo(sor, "SIZE")), csatolva: mezo(sor, "MOUNTPOINT")))
+    return l
+
+# /dev/nvme1n1p2 → /dev/nvme1n1
+pub async fn szulo_lemez(particio: string) -> string!
+    pk := try await futtato.kerdez("lsblk", ["-no", "PKNAME", particio])
+    p := pk.levag()
+    if p == ""
+        return particio
+    return "/dev/" + p
+
+async fn lsblk_ertek(oszlop: string, eszkoz: string) -> string
+    v := await futtato.kerdez("lsblk", ["-dno", oszlop, eszkoz]) else => ""
+    return v.levag()
+
+async fn foglalt(ut: string) -> int
+    ki := await futtato.kerdez("df", ["-B1", "--output=used", ut]) else => ""
+    s := sorok(ki)
+    if len(s) < 2
+        return 0
+    return egesz(s[1])
+
+pub async fn forras() -> Forras!
+    tipus := try await futtato.kerdez("findmnt", ["-no", "FSTYPE", "/"])
+    if tipus.levag() != "btrfs"
+        return hiba("a gyökér (/) nem btrfs, hanem " + tipus.levag() + " – ezt a program nem kezeli")
+    btipus := await futtato.kerdez("findmnt", ["-no", "FSTYPE", "/boot"]) else => ""
+    if btipus.levag() != "vfat"
+        return hiba("a /boot nem külön vfat (EFI) partíció – ezt a program nem kezeli")
+    gy := try await futtato.kerdez("findmnt", ["-no", "SOURCE", "/"])
+    bt := try await futtato.kerdez("findmnt", ["-no", "SOURCE", "/boot"])
+    btrfs := forras_eszkoz(gy)
+    esp := forras_eszkoz(bt)
+    szulo := try await szulo_lemez(btrfs)
+    f := Forras(lemez: szulo, btrfs: btrfs, esp: esp,
+        gyoker_alkotet: forras_alkotet(gy),
+        btrfs_uuid: await lsblk_ertek("UUID", btrfs), btrfs_partuuid: await lsblk_ertek("PARTUUID", btrfs),
+        esp_uuid: await lsblk_ertek("UUID", esp), esp_partuuid: await lsblk_ertek("PARTUUID", esp),
+        foglalt: await foglalt("/"), esp_foglalt: await foglalt("/boot"))
+    if f.gyoker_alkotet == ""
+        return hiba("nem állapítható meg a gyökér alkötete (findmnt: " + gy.levag() + ")")
+    if f.btrfs_uuid == ""
+        return hiba("nem olvasható a gyökér fájlrendszer UUID-ja")
+    return f
+
+# Teljes lemezek a gépen (zram és loop nélkül).
+pub async fn lemezek() -> [string]
+    ki := await futtato.kerdez("lsblk", ["-dnpo", "NAME,TYPE"]) else => ""
+    lista: [string] = []
+    for sor in sorok(ki)
+        r := sor.darabol("")
+        if len(r) >= 2 and r[1] == "disk" and not r[0].kezdodik("/dev/zram")
+            lista.push(r[0])
+    return lista
+
+pub async fn eszkoz_van(prog: string) -> bool
+    return await futtato.sikerul("sh", ["-c", "command -v \"$1\"", "sh", prog])
+
+# A cél lemez ellenőrzése. Az eredmény a problémák listája (üres = rendben).
+pub async fn ellenoriz(cel: Lemez, f: Forras) -> [string]
+    gondok: [string] = []
+    esp_lemez := await szulo_lemez(f.esp) else => ""
+    if cel.ut == f.lemez or cel.ut == esp_lemez
+        gondok.push(cel.ut + " a FUTÓ RENDSZER lemeze – erre nem lehet másolni")
+    for p in cel.particiok
+        if p.csatolva != ""
+            gondok.push("/dev/" + p.nev + " használatban van (" + p.csatolva + ") – előbb csatold le")
+    hely := cel.meret - ESP_MIB * 1024 * 1024 - 16 * 1024 * 1024
+    kell := f.foglalt + f.foglalt / 10
+    if hely < kell
+        gondok.push("kevés a hely: a célon " + meret(hely) + " lesz, de " + meret(kell) + " kell")
+    if f.esp_foglalt > (ESP_MIB - 64) * 1024 * 1024
+        gondok.push("a /boot tartalma (" + meret(f.esp_foglalt) + ") nem fér el a " + string(ESP_MIB) + " MiB-os EFI partíción")
+    for prog in ["sfdisk", "wipefs", "partprobe", "udevadm", "mkfs.fat", "mkfs.btrfs", "btrfs", "efibootmgr", "bash", "blkid", "grep", "sed", "stat", "du"]
+        if not await eszkoz_van(prog)
+            gondok.push("hiányzó program: " + prog)
+    return gondok

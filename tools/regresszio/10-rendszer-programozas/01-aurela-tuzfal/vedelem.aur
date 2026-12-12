@@ -1,0 +1,61 @@
+module vedelem
+use rendszer
+use halozat (ervenyes_ip, ipv6)
+
+# Végrehajtás nftables-szel: saját tábla (inet aurela_tuzfal), két IP-halmaz,
+# és bejövő + KIMENŐ láncok, amelyek a halmazban lévő címek forgalmát eldobják.
+# A meglévő tűzfalszabályokhoz nem nyúl; kilépéskor a saját tábláját törli.
+
+const TABLA = "aurela_tuzfal"
+
+eles := false
+
+pub fn aktiv() -> bool
+    return eles
+
+async fn nft(args: [string]) -> !
+    ki := try await rendszer.kimenet("nft", args)
+
+# nft-parancs, amelynek a hibája nem érdekes (pl. nem létező tábla törlése) – csendben
+async fn nft_csendes(args: [string])
+    sh := ["-c", "nft \"$@\" 2>/dev/null; exit 0", "sh"]
+    for a in args
+        sh.push(a)
+    await rendszer.kimenet("sh", sh) else => ""
+
+pub async fn indit(tiltottak: [string]) -> !
+    await nft_csendes(["delete", "table", "inet", TABLA])
+    try await nft(["add", "table", "inet", TABLA])
+    try await nft(["add", "set", "inet", TABLA, "tiltott4", "{ type ipv4_addr ; }"])
+    try await nft(["add", "set", "inet", TABLA, "tiltott6", "{ type ipv6_addr ; }"])
+    try await nft(["add", "chain", "inet", TABLA, "be", "{ type filter hook input priority -10 ; policy accept ; }"])
+    try await nft(["add", "chain", "inet", TABLA, "ki", "{ type filter hook output priority -10 ; policy accept ; }"])
+    try await nft(["add", "rule", "inet", TABLA, "be", "ip", "saddr", "@tiltott4", "counter", "drop"])
+    try await nft(["add", "rule", "inet", TABLA, "be", "ip6", "saddr", "@tiltott6", "counter", "drop"])
+    try await nft(["add", "rule", "inet", TABLA, "ki", "ip", "daddr", "@tiltott4", "counter", "drop"])
+    try await nft(["add", "rule", "inet", TABLA, "ki", "ip6", "daddr", "@tiltott6", "counter", "drop"])
+    eles = true
+    for ip in tiltottak
+        try await tilt(ip)
+
+fn halmaz(ip: string) -> string
+    if ipv6(ip)
+        return "tiltott6"
+    return "tiltott4"
+
+pub async fn tilt(ip: string) -> !
+    if not eles
+        return
+    if not ervenyes_ip(ip)
+        return hiba("érvénytelen IP-cím: " + ip)
+    try await nft(["add", "element", "inet", TABLA, halmaz(ip), "{ " + ip + " }"])
+
+pub async fn felold(ip: string) -> !
+    if not eles or not ervenyes_ip(ip)
+        return
+    await nft_csendes(["delete", "element", "inet", TABLA, halmaz(ip), "{ " + ip + " }"])
+
+pub async fn leallit()
+    if eles
+        await nft_csendes(["delete", "table", "inet", TABLA])
+        eles = false

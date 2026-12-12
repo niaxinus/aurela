@@ -1,0 +1,69 @@
+# Stringek: karakteralapú hossz és index, metódusok.
+
+test "hossz és index karakterben"
+    s := "árvíz"
+    assert len(s) == 5
+    assert s.bajtok() == 7
+    assert s[0] == "á"
+    assert s[4] == "z"
+    assert s.szelet(1, 3) == "rv"
+
+test "összefűzés és összehasonlítás"
+    assert "al" + "ma" == "alma"
+    assert "alma" < "körte"
+    assert "a" != "b"
+    assert "" == ""
+
+test "keresés"
+    s := "tűzoltó autó"
+    assert s.keres("oltó") == 3
+    assert s.keres("víz") == -1
+    assert s.tartalmaz("autó")
+    assert s.kezdodik("tűz")
+    assert s.vegzodik("tó")
+    assert not s.kezdodik("autó")
+
+test "darabolás és összefűzés"
+    reszek := "a,b,,c".darabol(",")
+    assert reszek == ["a", "b", "", "c"]
+    assert "  egy   kettő ".darabol("") == ["egy", "kettő"]
+    assert ["x", "y", "z"].osszefuz("-") == "x-y-z"
+
+test "átalakítások"
+    assert "körte".nagybetus() == "KÖRTE"
+    assert "ŐSZ".kisbetus() == "ősz"
+    assert "  szia \n".levag() == "szia"
+    assert "ab".ismetel(3) == "ababab"
+    assert "a-b-c".csere("-", "+") == "a+b+c"
+    assert "őz".karakterek() == ["ő", "z"]
+
+test "bejárás karakterenként"
+    db := 0
+    utolso := ""
+    for ch in "éj"
+        db = db + 1
+        utolso = ch
+    assert db == 2
+    assert utolso == "j"
+
+test "szöveg számmá"
+    jo := " 42 ".levag().egesz() else => -1
+    assert jo == 42
+    rossz := "4x".egesz() else => -1
+    assert rossz == -1
+    t := "2.5".tort() else => 0.0
+    assert t == 2.5
+
+test "escape-ek"
+    assert len("a\nb") == 3
+    assert len("\t") == 1
+    assert "\"" + "\\" == "\"\\"
+
+test "escape-ek: \\r, \\e, \\x és \\u"
+    assert len("\r") == 1
+    assert "\e" == "\x1b"
+    assert "\e[0m".bajtok() == 4
+    assert "\x41\x42" == "AB"
+    assert "\u{e9}" == "é"
+    assert "\u{1F600}".bajtok() == 4
+    assert len("\u{1F600}") == 1

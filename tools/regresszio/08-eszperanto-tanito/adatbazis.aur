@@ -1,0 +1,138 @@
+module adatbazis
+use fajl
+use rendszer
+use adat_szavak (SZAVAK)
+use adat_mondatok (MONDATOK)
+use adat_nyelvtan (NYELVTAN)
+
+# SQLite-adatbázis a sqlite3 parancssori programon keresztül.
+# Az eredmény soronként, tabulátorral elválasztott mezőkkel jön vissza, ezért a tárolt
+# szövegekben nincs tabulátor és sortörés (a nyelvtani leckék sortörését '¶' jelzi kiolvasáskor).
+
+# A beépített tananyag verziója: ha nő, induláskor frissül az adatbázis (a haladás megmarad).
+pub const ADAT_VERZIO = 1
+
+utvonal := ""
+
+pub fn beallit(ut: string)
+    utvonal = ut
+
+pub fn fajlnev() -> string
+    return utvonal
+
+# SQL szövegliterál: aposztróf duplázva, tabulátor és sortörés szóközre cserélve.
+pub fn q(s: string) -> string
+    return "'" + s.csere("'", "''").csere("\t", " ").csere("\n", " ") + "'"
+
+async fn sqlite(sql: string) -> string!
+    return try await rendszer.kimenet("sqlite3", ["-batch", "-noheader", "-separator", "\t",
+        "-cmd", ".timeout 5000", "-cmd", "PRAGMA foreign_keys=ON", utvonal, sql])
+
+pub async fn vegrehajt(sql: string) -> !
+    ki := try await sqlite(sql)
+
+pub async fn lekerdez(sql: string) -> [[string]]!
+    ki := try await sqlite(sql)
+    sorok: [[string]] = []
+    for s in ki.darabol("\n")
+        if s != ""
+            sorok.push(s.darabol("\t"))
+    return sorok
+
+# Az első sor első mezője (üres eredménynél "").
+pub async fn ertek(sql: string) -> string!
+    sorok := try await lekerdez(sql)
+    if len(sorok) == 0
+        return ""
+    return sorok[0][0]
+
+pub async fn szam(sql: string) -> int!
+    s := try await ertek(sql)
+    if s == ""
+        return 0
+    return s.egesz() else => 0
+
+# Hosszú SQL (pl. a tananyag betöltése) fájlon át, mert a parancssori argumentum mérete korlátos.
+async fn fajlbol(sql: string) -> !
+    ideiglenes := utvonal + ".betoltes.sql"
+    try await fajl.ir(ideiglenes, sql)
+    eredmeny := await sqlite(".read " + ideiglenes)
+    await rendszer.futtat("rm", ["-f", ideiglenes]) else => 0
+    eredmeny else e =>
+        return hiba(e)
+
+const SEMA: [string] = [
+    "CREATE TABLE IF NOT EXISTS szavak(id INTEGER PRIMARY KEY, eo TEXT NOT NULL UNIQUE, hu TEXT NOT NULL, tema TEXT NOT NULL DEFAULT 'saját', szofaj TEXT NOT NULL DEFAULT '', sajat INTEGER NOT NULL DEFAULT 0);",
+    "CREATE TABLE IF NOT EXISTS mondatok(id INTEGER PRIMARY KEY, eo TEXT NOT NULL UNIQUE, hu TEXT NOT NULL, tema TEXT NOT NULL DEFAULT '', szo_id INTEGER REFERENCES szavak(id) ON DELETE SET NULL);",
+    "CREATE TABLE IF NOT EXISTS tanulas(szo_id INTEGER PRIMARY KEY REFERENCES szavak(id) ON DELETE CASCADE, ismetles INTEGER NOT NULL DEFAULT 0, konnyuseg REAL NOT NULL DEFAULT 2.5, intervallum REAL NOT NULL DEFAULT 0, esedekes INTEGER NOT NULL, utolso INTEGER, helyes INTEGER NOT NULL DEFAULT 0, hibas INTEGER NOT NULL DEFAULT 0, elso_nap TEXT NOT NULL);",
+    "CREATE TABLE IF NOT EXISTS naplo(id INTEGER PRIMARY KEY, ido INTEGER NOT NULL, nap TEXT NOT NULL, szo_id INTEGER, mod TEXT NOT NULL, ertekeles INTEGER NOT NULL);",
+    "CREATE TABLE IF NOT EXISTS nyelvtan(sorszam INTEGER PRIMARY KEY, cim TEXT NOT NULL, szoveg TEXT NOT NULL);",
+    "CREATE TABLE IF NOT EXISTS beallitasok(kulcs TEXT PRIMARY KEY, ertek TEXT NOT NULL);",
+    "CREATE INDEX IF NOT EXISTS ix_tanulas_esedekes ON tanulas(esedekes);",
+    "CREATE INDEX IF NOT EXISTS ix_mondatok_szo ON mondatok(szo_id);",
+    "CREATE INDEX IF NOT EXISTS ix_naplo_nap ON naplo(nap);",
+    ""]
+
+# Megnyitja (szükség esetén létrehozza) az adatbázist, és betölti / frissíti a tananyagot.
+# Visszaadja, hogy történt-e betöltés.
+pub async fn megnyit(ut: string) -> bool!
+    utvonal = ut
+    try await vegrehajt("PRAGMA journal_mode=WAL;" + SEMA.osszefuz(" "))
+    verzio := try await szam("SELECT ertek FROM beallitasok WHERE kulcs='adat_verzio'")
+    if verzio >= ADAT_VERZIO
+        return false
+    try await fajlbol(tananyag_sql())
+    return true
+
+fn tananyag_sql() -> string
+    sql: [string] = ["BEGIN;"]
+    for sor in SZAVAK
+        m := sor.darabol("|")
+        if len(m) == 6
+            sql.push("INSERT INTO szavak(eo,hu,tema,szofaj) VALUES(" + q(m[0]) + "," + q(m[1]) + "," +
+                q(m[2]) + "," + q(m[3]) + ") ON CONFLICT(eo) DO UPDATE SET hu=excluded.hu, " +
+                "tema=excluded.tema, szofaj=excluded.szofaj WHERE sajat=0;")
+            if m[4] != ""
+                sql.push("INSERT INTO mondatok(eo,hu,tema,szo_id) VALUES(" + q(m[4]) + "," + q(m[5]) +
+                    "," + q(m[2]) + ",(SELECT id FROM szavak WHERE eo=" + q(m[0]) +
+                    ")) ON CONFLICT(eo) DO UPDATE SET hu=excluded.hu;")
+    for sor in MONDATOK
+        m := sor.darabol("|")
+        if len(m) == 3
+            sql.push("INSERT INTO mondatok(eo,hu,tema) VALUES(" + q(m[0]) + "," + q(m[1]) + "," +
+                q(m[2]) + ") ON CONFLICT(eo) DO UPDATE SET hu=excluded.hu, tema=excluded.tema;")
+    sql.push("DELETE FROM nyelvtan;")
+    sorszam := 0
+    cim := ""
+    szoveg: [string] = []
+    for sor in NYELVTAN
+        if sor.kezdodik("# ") or sor == ""
+            if cim != ""
+                sql.push(lecke_sql(sorszam, cim, szoveg))
+            sorszam = sorszam + 1
+            cim = sor.szelet(2, len(sor))
+            szoveg = []
+        else
+            szoveg.push(sor)
+    sql.push("INSERT OR REPLACE INTO beallitasok VALUES('adat_verzio','" + string(ADAT_VERZIO) + "');")
+    sql.push("COMMIT;")
+    return sql.osszefuz("\n")
+
+# A lecke szövege sortörésekkel kerül az adatbázisba (a q() a sortörést szóközre cserélné).
+fn lecke_sql(sorszam: int, cim: string, szoveg: [string]) -> string
+    t := "'" + szoveg.osszefuz("\n").csere("'", "''") + "'"
+    return "INSERT INTO nyelvtan VALUES(" + string(sorszam) + "," + q(cim) + "," + t + ");"
+
+# ── Beállítások ──
+pub async fn beallitas(kulcs: string, alap: string) -> string
+    v := await lekerdez("SELECT ertek FROM beallitasok WHERE kulcs=" + q(kulcs)) else => []
+    if len(v) == 0
+        return alap
+    return v[0][0]
+
+pub async fn beallitas_szam(kulcs: string, alap: int) -> int
+    s := await beallitas(kulcs, string(alap))
+    return s.egesz() else => alap
+
+pub async fn ment_beallitas(kulcs: string, uj_ertek: string) -> !
+    try await vegrehajt("INSERT OR REPLACE INTO beallitasok VALUES(" + q(kulcs) + "," + q(uj_ertek) + ");")

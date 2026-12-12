@@ -1,0 +1,13 @@
+module naplo
+use protokoll (kuld)
+
+# Az agy saját bejegyzései a héj hibanaplójába (forrás: "agy").
+
+pub fn hibat_ir(hely: string, uzenet: string)
+    kuld(["NAPLO", "HIBA", hely, uzenet])
+
+pub fn figyelmeztet(hely: string, uzenet: string)
+    kuld(["NAPLO", "FIGYELMEZTETES", hely, uzenet])
+
+pub fn info(hely: string, uzenet: string)
+    kuld(["NAPLO", "INFO", hely, uzenet])

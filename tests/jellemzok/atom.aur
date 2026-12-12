@@ -1,0 +1,43 @@
+# Atomok (3.5, Elixir): `:ok` – a neve az értéke; nyílt `atom` típus.
+const OK = :ok
+
+fn oszt(a: int, b: int) -> (atom, int)
+    if b == 0
+        return (:hiba, 0)
+    return (:ok, a / b)
+
+test "atom literál, egyenlőség, konstans"
+    a := :ok
+    assert a == :ok
+    assert a != :hiba
+    assert a == OK
+    b: atom = :hiba
+    assert b == :hiba
+
+test "atom szöveggé és szövegből"
+    assert string(:ok) == "ok"
+    assert $"állapot: {:kesz}" == "állapot: kesz"
+    assert atom("ok") == :ok
+    assert atom("ok" + "") == atom("ok")
+    assert atom("x") != :y
+    assert string([:a, :b]) == "[:a, :b]"
+    assert string((:ok, 5)) == "(:ok, 5)"
+
+test "atom szótárkulcs, listaelem, rendezés"
+    m := {:alma: 1, :korte: 2}
+    m[:szilva] = 3
+    assert m[:korte] == 2
+    assert m.van(:szilva)
+    assert not m.van(:barack)
+    assert m.kap(atom("alma"), 0) == 1
+    xs := [:c, :a, :b]
+    assert xs.rendez() == [:a, :b, :c]
+    assert xs.tartalmaz(:b)
+    assert xs.keres(:a) == 1
+    assert :a < :b
+
+test "atom ennesben (Elixir-féle {:ok, érték})"
+    (allapot, ertek) := oszt(10, 2)
+    assert allapot == :ok
+    assert ertek == 5
+    assert oszt(1, 0) == (:hiba, 0)

@@ -1,0 +1,309 @@
+module ssh_figyelo
+use math
+use seged (tized, korlat, egesz, szulo)
+use halozat (Kapcsolat)
+use integritas (Valtozas)
+
+# SSH-munkamenet × fájlváltozás korreláció („valaki SSH-n belépett, és megváltozott egy fájl”).
+#
+# Algoritmus fájlváltozásonként (v), minden olyan SSH-munkamenetre (m), amely a változáskor
+# élt, vagy legfeljebb UTOHATAS másodperce ért véget:
+#
+#   pont(v, m) = korlát( ALAP · kritikusság(v)
+#                        · típus(v)       új / módosult 1.0, törölve 0.9, jogok 1.1, SUID 1.6, érintve 0.3
+#                        · ip(m)          megbízható 0.25; ismert IP 1/(1+0.4·n) ≥ 0.3; új IP 1.0
+#                        · lan(m)         magánhálózatról 0.8
+#                        · frissesség(m)  a belépés után 10 percen belül 1.15
+#                        · rutin(v)       1/(1+0.5·r), r = SSH nélkül látott változások ezen a fájlon
+#                        · napszak(m)     ismert IP szokatlan órában 1.25
+#                        · sorozat(m)     1 + 0.15·(kritikus változások − 1), legfeljebb 1.6
+#                        + kimenő(m)      az SSH alatt nyitott új kimenő célok: 0.03 / db, ≤ 0.2 )
+#
+#   munkamenet pontja (zajos VAGY): P ← 1 − (1 − P) · (1 − pont)
+#   szint: P ≥ 0.85 KRITIKUS (védelmi módban az IP tiltása), ≥ 0.6 RIASZTÁS, ≥ 0.3 FIGYELMEZTETÉS
+#
+# Öntanulás:
+#   - SSH nélküli változás → a fájl "rutin" számlálója nő (ami amúgy is változik, kevésbé gyanús)
+#   - incidens nélkül lezárult munkamenet → az IP ismertsége nő
+#   - hamis riasztás (enged) → rutin += 3, ismertség += 2; valódi (tilt) → ismertség nullázva
+#   - napszak-hisztogram IP-nként
+
+pub record Munkamenet
+    ip: string
+    port: int
+    kezdet: int          # epoch másodperc
+    utoljara: int
+    aktiv: bool
+    pont: float          # összesített (zajos VAGY) pont
+    kritikus_db: int
+    uj_kimeno: int
+    szint: int           # a már jelzett legmagasabb szint
+    valtozasok: [string]
+
+pub record Incidens
+    ip: string
+    ut: string
+    tipus: string
+    pont: float          # ennek a változásnak a pontja
+    osszpont: float      # a munkamenet összesített pontja
+    szint: int           # 0 nincs, 1 figyelmeztetés, 2 riasztás, 3 kritikus
+    uj_szint: bool       # most lépett-e magasabb szintre a munkamenet
+    okok: [string]
+    reszlet: string
+
+pub const SZINT_NEVEK = ["info", "FIGYELMEZTETÉS", "RIASZTÁS", "KRITIKUS"]
+const ALAP = 0.8
+const UTOHATAS = 120
+const FRISS = 600
+
+ssh_portok: {int: bool} = {}       # a 22 mindig figyelt
+munkamenetek: {string: Munkamenet} = {}
+ip_ismert: {string: int} = {}         # ip → incidens nélküli munkamenetek száma
+ip_orak: {string: int} = {}           # "ip|óra" és "ip|*" → belépések
+rutin: {string: int} = {}             # út → SSH nélküli változások
+rutin_konyvtar: {string: int} = {}    # szülőkönyvtár → SSH nélküli változások
+megbizhato: {string: bool} = {}
+
+pub fn port_hozzaad(p: int)
+    if p == 22
+        return
+    ssh_portok[p] = true
+
+pub fn bizalom(ip: string)
+    megbizhato[ip] = true
+
+pub fn ures_incidens() -> Incidens
+    return Incidens(ip: "", ut: "", tipus: "", pont: 0.0, osszpont: 0.0, szint: 0, uj_szint: false,
+        okok: [], reszlet: "")
+
+pub fn szint(p: float) -> int
+    if p >= 0.85
+        return 3
+    if p >= 0.6
+        return 2
+    if p >= 0.3
+        return 1
+    return 0
+
+pub fn aktiv_munkamenetek() -> [Munkamenet]
+    ki: [Munkamenet] = []
+    for k, m in munkamenetek
+        ki.push(m)
+    return ki
+
+# Van-e élő SSH-munkamenet nem megbízható, kevéssé ismert IP-ről?
+pub fn idegen_aktiv() -> bool
+    for k, m in munkamenetek
+        if m.aktiv and not megbizhato.van(m.ip) and ip_ismert.kap(m.ip, 0) < 3
+            return true
+    return false
+
+# A hálózati pillanatképből frissíti a munkameneteket; naplóüzeneteket ad vissza.
+pub fn frissit(kapcsolatok: [Kapcsolat], most: int, ora: int, uj_kimeno: int) -> [string]
+    uzenetek: [string] = []
+    lattam: {string: bool} = {}
+    for k in kapcsolatok
+        if k.proto != "tcp" or k.irany != "be" or k.allapot != "ESTAB" or not (k.helyi_port == 22 or ssh_portok.van(k.helyi_port))
+            continue
+        kulcs := k.tavoli_ip + "|" + string(k.tavoli_port)
+        lattam[kulcs] = true
+        if munkamenetek.van(kulcs)
+            m := munkamenetek[kulcs]
+            m.utoljara = most
+            m.aktiv = true
+            m.uj_kimeno = m.uj_kimeno + uj_kimeno
+            munkamenetek[kulcs] = m
+        else
+            munkamenetek[kulcs] = Munkamenet(ip: k.tavoli_ip, port: k.tavoli_port, kezdet: most, utoljara: most,
+                aktiv: true, pont: 0.0, kritikus_db: 0, uj_kimeno: 0, szint: 0, valtozasok: [])
+            ismert := ip_ismert.kap(k.tavoli_ip, 0)
+            jel := "új, még sosem látott IP"
+            if megbizhato.van(k.tavoli_ip)
+                jel = "megbízható IP"
+            elif ismert > 0
+                jel = "ismert IP, " + string(ismert) + " korábbi rendes munkamenet"
+            uzenetek.push("SSH belépés: " + k.tavoli_ip + ":" + string(k.tavoli_port) + "  (" + jel + ")")
+            ip_orak[k.tavoli_ip + "|" + string(ora)] = ip_orak.kap(k.tavoli_ip + "|" + string(ora), 0) + 1
+            ip_orak[k.tavoli_ip + "|*"] = ip_orak.kap(k.tavoli_ip + "|*", 0) + 1
+    for kulcs in munkamenetek.kulcsok()
+        m := munkamenetek[kulcs]
+        if m.aktiv and not lattam.van(kulcs)
+            m.aktiv = false
+            m.utoljara = most
+            munkamenetek[kulcs] = m
+            uzenetek.push("SSH kilépés: " + m.ip + "  (" + string((most - m.kezdet) / 60) + " perc, " +
+                string(len(m.valtozasok)) + " fájlváltozás, pont " + tized(m.pont, 2) + ")")
+        elif not m.aktiv and most - m.utoljara > UTOHATAS
+            if m.pont < 0.3
+                ip_ismert[m.ip] = ip_ismert.kap(m.ip, 0) + 1    # rendes munkamenet volt: tanul
+            munkamenetek.torol(kulcs)
+    return uzenetek
+
+fn tipus_szorzo(v: Valtozas) -> float
+    if v.suid
+        return 1.6
+    if v.tipus == "jogok"
+        return 1.1
+    if v.tipus == "törölve"
+        return 0.9
+    if v.tipus == "érintve"
+        return 0.3
+    return 1.0
+
+fn rutin_szorzo(ut: string) -> float
+    r := rutin.kap(ut, 0)
+    if r == 0
+        r = rutin_konyvtar.kap(szulo(ut), 0) / 3     # új fájl: a könyvtár szokásai számítanak
+    return 1.0 / (1.0 + 0.5 * float(r))
+
+fn ip_szorzo(ip: string) -> float
+    if megbizhato.van(ip)
+        return 0.25
+    n := ip_ismert.kap(ip, 0)
+    if n == 0
+        return 1.0
+    return math.max(0.3, 1.0 / (1.0 + 0.4 * float(n)))
+
+# A fájlváltozások értékelése az élő / épp lezárult SSH-munkamenetek fényében.
+pub fn ertekel(valtozasok: [Valtozas], most: int, ora: int) -> [Incidens]
+    ki: [Incidens] = []
+    erintett: [string] = []
+    for kulcs, m in munkamenetek
+        if m.aktiv or most - m.utoljara <= UTOHATAS
+            erintett.push(kulcs)
+    for v in valtozasok
+        if len(erintett) == 0
+            # nincs SSH: a változás "rutin" – ezt tanulja meg
+            rutin[v.ut] = rutin.kap(v.ut, 0) + 1
+            rutin_konyvtar[szulo(v.ut)] = rutin_konyvtar.kap(szulo(v.ut), 0) + 1
+            p := korlat(0.6 * v.suly * tipus_szorzo(v) / (1.0 + 0.5 * float(rutin[v.ut] - 1)), 0.0, 1.0)
+            if v.suid
+                p = math.max(p, 0.7)
+            sz := 0
+            if v.suly >= 0.9 or v.suid
+                sz = szint(p)
+            ki.push(Incidens(ip: "", ut: v.ut, tipus: v.tipus, pont: p, osszpont: p, szint: sz,
+                uj_szint: sz > 0, okok: ["SSH-munkamenet nélkül"], reszlet: v.reszlet))
+            continue
+        for kulcs in erintett
+            m := munkamenetek[kulcs]
+            okok: [string] = []
+            tsz := tipus_szorzo(v)
+            ipsz := ip_szorzo(m.ip)
+            p := ALAP * v.suly * tsz * ipsz
+            okok.push("kritikusság " + tized(v.suly, 2))
+            if v.suid
+                okok.push("SUID/SGID-bit jelent meg ×" + tized(tsz, 2))
+            elif tsz != 1.0
+                okok.push(v.tipus + " ×" + tized(tsz, 2))
+            if ipsz >= 0.99
+                okok.push("új IP")
+            else
+                okok.push("ismert IP ×" + tized(ipsz, 2))
+            if halozat.magancim(m.ip)
+                p = p * 0.8
+                okok.push("helyi hálózat ×0.8")
+            if most - m.kezdet <= FRISS
+                p = p * 1.15
+                okok.push("belépés után " + string((most - m.kezdet) / 60) + " percen belül")
+            rsz := rutin_szorzo(v.ut)
+            p = p * rsz
+            if rsz < 0.99
+                okok.push("rutinszerűen változó fájl ×" + tized(rsz, 2))
+            if ip_orak.kap(m.ip + "|*", 0) >= 5 and ip_orak.kap(m.ip + "|" + string(ora), 0) <= 1
+                p = p * 1.25
+                okok.push("szokatlan napszak")
+            if v.suly >= 0.7 and v.tipus != "érintve"
+                m.kritikus_db = m.kritikus_db + 1
+            if m.kritikus_db > 1
+                sor := math.min(1.6, 1.0 + 0.15 * float(m.kritikus_db - 1))
+                p = p * sor
+                okok.push(string(m.kritikus_db) + " kritikus változás sorozatban")
+            if m.uj_kimeno > 0
+                p = p + math.min(0.2, 0.03 * float(m.uj_kimeno))
+                okok.push(string(m.uj_kimeno) + " új kimenő cél az SSH alatt")
+            p = korlat(p, 0.0, 1.0)
+            m.pont = 1.0 - (1.0 - m.pont) * (1.0 - p)
+            m.valtozasok.push(v.tipus + " " + v.ut)
+            sz := szint(m.pont)
+            uj := sz > m.szint
+            if uj
+                m.szint = sz
+            munkamenetek[kulcs] = m
+            ki.push(Incidens(ip: m.ip, ut: v.ut, tipus: v.tipus, pont: p, osszpont: m.pont, szint: sz,
+                uj_szint: uj, okok: okok, reszlet: v.reszlet))
+    return ki
+
+# --- visszajelzés ---
+pub fn hamis_riasztas(inc: Incidens)
+    rutin[inc.ut] = rutin.kap(inc.ut, 0) + 3
+    if inc.ip != ""
+        ip_ismert[inc.ip] = ip_ismert.kap(inc.ip, 0) + 2
+        for kulcs in munkamenetek.kulcsok()
+            m := munkamenetek[kulcs]
+            if m.ip == inc.ip
+                m.pont = m.pont * 0.3
+                munkamenetek[kulcs] = m
+
+# Riasztás-nullázás: a munkamenetek összesített pontja és jelzett szintje újraindul
+# (a munkamenetek, az IP-ismertség és a fájlrutinok megmaradnak).
+pub fn riasztasok_nullazasa()
+    for kulcs in munkamenetek.kulcsok()
+        m := munkamenetek[kulcs]
+        m.pont = 0.0
+        m.szint = 0
+        m.kritikus_db = 0
+        m.valtozasok = []
+        munkamenetek[kulcs] = m
+
+pub fn valodi_tamadas(ip: string)
+    if ip_ismert.van(ip)
+        ip_ismert.torol(ip)
+    if megbizhato.van(ip)
+        megbizhato.torol(ip)
+
+pub fn osszegzes() -> [string]
+    ki: [string] = []
+    portok: [string] = ["22"]
+    for p in ssh_portok.kulcsok()
+        portok.push(string(p))
+    ki.push("SSH-figyelő: port " + portok.osszefuz(", ") + ", " + string(len(munkamenetek)) + " élő munkamenet, " +
+        string(len(ip_ismert)) + " ismert IP, " + string(len(rutin)) + " fájl rutinja megtanulva")
+    for k, m in munkamenetek
+        allapot := "él"
+        if not m.aktiv
+            allapot = "lezárult"
+        ki.push("  " + m.ip + ":" + string(m.port) + "  " + allapot + ", pont " + tized(m.pont, 2) + ", " +
+            string(len(m.valtozasok)) + " változás")
+    return ki
+
+pub fn ment() -> string
+    sorok: [string] = []
+    for ip, n in ip_ismert
+        sorok.push("I\t" + ip + "\t" + string(n))
+    for k, n in ip_orak
+        sorok.push("O\t" + k + "\t" + string(n))
+    for ut, n in rutin
+        sorok.push("U\t" + ut + "\t" + string(n))
+    for ut, n in rutin_konyvtar
+        sorok.push("D\t" + ut + "\t" + string(n))
+    for ip in megbizhato.kulcsok()
+        sorok.push("M\t" + ip + "\t1")
+    return sorok.osszefuz("\n") + "\n"
+
+pub fn betolt(szoveg: string)
+    for sor in szoveg.darabol("\n")
+        r := sor.darabol("\t")
+        if len(r) < 3
+            continue
+        n := egesz(r[2])
+        if r[0] == "I"
+            ip_ismert[r[1]] = n
+        elif r[0] == "O"
+            ip_orak[r[1]] = n
+        elif r[0] == "U"
+            rutin[r[1]] = n
+        elif r[0] == "D"
+            rutin_konyvtar[r[1]] = n
+        elif r[0] == "M"
+            megbizhato[r[1]] = true

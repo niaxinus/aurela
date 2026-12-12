@@ -1,0 +1,151 @@
+module halozat
+use rendszer
+use seged (kozott, egesz, utolso)
+
+# A gép élő hálózati kapcsolatainak letapogatása az `ss` kimenetéből.
+# Bejövő és KIMENŐ kapcsolatokat is lát; az irányt a hallgató portok döntik el.
+
+pub record Kapcsolat
+    proto: string        # "tcp" | "udp"
+    allapot: string      # ESTAB, SYN-SENT, SYN-RECV
+    helyi_ip: string
+    helyi_port: int
+    tavoli_ip: string
+    tavoli_port: int
+    folyamat: string     # a folyamat neve, vagy "?" ha nem látható (nem root)
+    pid: int
+    irany: string        # "be" | "ki"
+    kuldott: int         # elküldött bájtok (tcp)
+    fogadott: int        # fogadott bájtok (tcp)
+    kulcs: string        # a kapcsolat egyedi azonosítója
+
+pub record Pillanatkep
+    kapcsolatok: [Kapcsolat]
+    hallgato: {string: bool}     # "tcp|22" → ezen a porton hallgat valami
+
+# "192.168.0.101%enp2s0:68" → "192.168.0.101", "[::ffff:1.2.3.4]:443" → "1.2.3.4"
+pub fn cim_ip(cim: string) -> string
+    i := utolso(cim, ":")
+    if i < 0
+        return cim
+    ip := cim.szelet(0, i)
+    if ip.kezdodik("[") and ip.vegzodik("]")
+        ip = ip.szelet(1, len(ip) - 1)
+    p := ip.keres("%")
+    if p >= 0
+        ip = ip.szelet(0, p)
+    if ip.kezdodik("::ffff:") and ip.tartalmaz(".")
+        ip = ip.szelet(7, len(ip))
+    return ip
+
+pub fn cim_port(cim: string) -> int
+    i := utolso(cim, ":")
+    if i < 0
+        return 0
+    return egesz(cim.szelet(i + 1, len(cim)))
+
+pub fn visszacsatolt(ip: string) -> bool
+    return ip.kezdodik("127.") or ip == "::1" or ip == "*" or ip == "0.0.0.0" or ip == "::"
+
+# Helyi (magán)hálózati cím-e: 10/8, 172.16/12, 192.168/16, fe80::/10, fc00::/7
+pub fn magancim(ip: string) -> bool
+    if ip.kezdodik("10.") or ip.kezdodik("192.168.") or ip.kezdodik("169.254.")
+        return true
+    if ip.kezdodik("172.")
+        r := ip.darabol(".")
+        if len(r) == 4
+            m := egesz(r[1])
+            return m >= 16 and m <= 31
+    k := ip.kisbetus()
+    return k.kezdodik("fe80:") or k.kezdodik("fc") or k.kezdodik("fd")
+
+# Csak IP-címben előforduló karakterek? (az nft-nek átadott szöveg ellenőrzése)
+pub fn ervenyes_ip(ip: string) -> bool
+    if ip == "" or len(ip) > 45
+        return false
+    pontok := 0
+    kettos := 0
+    for ch in ip.kisbetus()
+        if ch == "."
+            pontok = pontok + 1
+        elif ch == ":"
+            kettos = kettos + 1
+        elif not "0123456789abcdef".tartalmaz(ch)
+            return false
+    return (pontok == 3 and kettos == 0) or (kettos >= 2 and pontok <= 3)
+
+pub fn ipv6(ip: string) -> bool
+    return ip.tartalmaz(":")
+
+pub async fn letapogat() -> Pillanatkep!
+    ki := try await rendszer.kimenet("ss", ["-tunapiH"])
+    return feldolgoz(ki)
+
+# Az `ss -tunapiH` kimenetének feldolgozása (külön függvény, hogy tesztelhető legyen).
+pub fn feldolgoz(szoveg: string) -> Pillanatkep
+    nyers: [Kapcsolat] = []
+    hallgato: {string: bool} = {}
+    elozo_ervenyes := false
+    for sor in szoveg.darabol("\n")
+        if sor.levag() == ""
+            continue
+        if sor.kezdodik("\t") or sor.kezdodik(" ")
+            # az előző kapcsolat részletei (-i): bájtszámlálók
+            if elozo_ervenyes and len(nyers) > 0
+                k := nyers.pop()
+                k.kuldott = egesz(kozott(sor, "bytes_acked:", " "))
+                if k.kuldott == 0
+                    k.kuldott = egesz(kozott(sor, "bytes_sent:", " "))
+                k.fogadott = egesz(kozott(sor, "bytes_received:", " "))
+                nyers.push(k)
+            continue
+        elozo_ervenyes = false
+        m := sor.darabol("")
+        if len(m) < 6
+            continue
+        proto := m[0]
+        allapot := m[1]
+        if allapot == "LISTEN" or allapot == "UNCONN"
+            hallgato[proto + "|" + string(cim_port(m[4]))] = true
+            continue
+        if allapot != "ESTAB" and allapot != "SYN-SENT" and allapot != "SYN-RECV"
+            continue
+        tavoli_ip := cim_ip(m[5])
+        if visszacsatolt(tavoli_ip)
+            continue
+        felhasznalok := ""
+        if len(m) > 6
+            felhasznalok = m.szelet(6, len(m)).osszefuz(" ")
+        folyamat := kozott(felhasznalok, "((\"", "\"")
+        if folyamat == ""
+            folyamat = "?"
+        nyers.push(Kapcsolat(
+            proto: proto, allapot: allapot,
+            helyi_ip: cim_ip(m[4]), helyi_port: cim_port(m[4]),
+            tavoli_ip: tavoli_ip, tavoli_port: cim_port(m[5]),
+            folyamat: folyamat, pid: egesz(kozott(felhasznalok, "pid=", ",")),
+            irany: "ki", kuldott: 0, fogadott: 0,
+            kulcs: proto + "|" + m[4] + "|" + m[5]))
+        elozo_ervenyes = true
+    # irány: ha a helyi port egy hallgató port, a kapcsolat kívülről jött be
+    kapcsolatok: [Kapcsolat] = []
+    for k in nyers
+        if k.allapot == "SYN-RECV"
+            k.irany = "be"
+        elif k.allapot != "SYN-SENT" and hallgato.van(k.proto + "|" + string(k.helyi_port))
+            k.irany = "be"
+        kapcsolatok.push(k)
+    return Pillanatkep(kapcsolatok: kapcsolatok, hallgato: hallgato)
+
+# A kapcsolat "szolgáltatás-portja": kimenőnél a távoli, bejövőnél a helyi port.
+pub fn szolgaltatas_port(k: Kapcsolat) -> int
+    if k.irany == "be"
+        return k.helyi_port
+    return k.tavoli_port
+
+pub fn leiras(k: Kapcsolat) -> string
+    nyil := "→"
+    if k.irany == "be"
+        nyil = "←"
+    return (k.folyamat + " " + nyil + " " + k.tavoli_ip + ":" + string(k.tavoli_port) +
+        " (" + k.proto + ", helyi port " + string(k.helyi_port) + ")")

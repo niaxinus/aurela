@@ -1,0 +1,11 @@
+# hiba: 8:12: a gyűrűpuffer műveletei: g.kuld(rekord) (a BPF-programban), g.fogad(ms) (a vezérlőben)
+use bpf
+packed record E
+    a: u32
+g: bpf.Gyuru[E] = bpf.gyuru(4096)
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    g.torol(1)
+    return bpf.ATENGED
+fn main()
+    x := 1

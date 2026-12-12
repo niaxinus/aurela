@@ -1,0 +1,63 @@
+# Többértékű visszatérés (ennes) és szövegbe ágyazott kifejezés.
+
+fn oszt(a: int, b: int) -> (int, int)
+    return (a / b, a % b)
+
+fn min_max(xs: [int]) -> (int, int)!
+    if len(xs) == 0
+        return hiba("üres lista")
+    lo := xs[0]
+    hi := xs[0]
+    for x in xs
+        lo = math_min(lo, x)
+        hi = math_max(hi, x)
+    return (lo, hi)
+
+fn math_min(a: int, b: int) -> int
+    if a < b
+        return a
+    return b
+
+fn math_max(a: int, b: int) -> int
+    if a > b
+        return a
+    return b
+
+fn nev_es_kor() -> (string, int)
+    return ("Anna", 31)
+
+test "ennes visszatérés és szétbontás"
+    (h, m) := oszt(17, 5)
+    assert h == 3
+    assert m == 2
+    (nev, kor) := nev_es_kor()
+    assert nev == "Anna" and kor == 31
+    (_, csak_kor) := nev_es_kor()
+    assert csak_kor == 31
+
+test "ennes T!-ban, try-jal és else-szel"
+    (lo, hi) := min_max([4, -2, 9]) else => (0, 0)
+    assert lo == -2 and hi == 9
+    (a, b) := min_max([]) else => (-1, -1)
+    assert a == -1 and b == -1
+
+test "ennes értékként: egyenlőség, kiírás, listában"
+    t := (1, "a")
+    assert t == (1, "a")
+    assert t != (2, "a")
+    assert string(t) == "(1, \"a\")"
+    xs := [oszt(7, 2), oszt(9, 4)]
+    assert xs[1] == (2, 1)
+
+test "szövegbe ágyazott kifejezés"
+    p := 8080
+    nev := "árvíz"
+    assert $"port: {p}" == "port: 8080"
+    assert $"{nev} hossza {len(nev)}, kétszer {p * 2}" == "árvíz hossza 5, kétszer 16160"
+    assert $"kapcsos: {{x}}" == "kapcsos: {x}"
+    assert $"lista: {[1, 2]}" == "lista: [1, 2]"
+    assert $"beágyazott szöveg: {"a" + "b"}" == "beágyazott szöveg: ab"
+    assert $"" == ""
+    assert $"csak szöveg\n" == "csak szöveg\n"
+    (q, r) := oszt(10, 3)
+    assert $"{q} maradék {r}" == "3 maradék 1"

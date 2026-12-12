@@ -1,0 +1,69 @@
+# Listák: létrehozás, módosítás, beépített függvények.
+
+test "push, pop, len"
+    xs := [1, 2, 3]
+    xs.push(4)
+    assert len(xs) == 4
+    assert xs.len() == 4
+    utolso := xs.pop()
+    assert utolso == 4
+    assert xs == [1, 2, 3]
+
+test "indexelés és írás"
+    xs := [1, 2, 3]
+    xs[0] = 10
+    assert xs[0] == 10
+    assert xs[2] == 3
+
+test "üres lista típusa a környezetből"
+    nevek: [string] = []
+    assert len(nevek) == 0
+    nevek.push("a")
+    assert nevek == ["a"]
+
+test "rendezés, megfordítás, szelet"
+    xs := [3, 1, 2]
+    assert xs.rendez() == [1, 2, 3]
+    assert xs == [3, 1, 2]
+    assert xs.megfordit() == [2, 1, 3]
+    assert xs.szelet(1, 3) == [1, 2]
+    assert ["b", "á", "a"].rendez() == ["a", "b", "á"]
+
+test "keresés"
+    xs := [5, 6, 7]
+    assert xs.tartalmaz(6)
+    assert not xs.tartalmaz(8)
+    assert xs.keres(7) == 2
+    assert xs.keres(9) == -1
+
+test "torol és beszur"
+    xs := [1, 2, 3]
+    xs.torol(1)
+    assert xs == [1, 3]
+    xs.beszur(1, 9)
+    assert xs == [1, 9, 3]
+
+test "map, filter, reduce, each"
+    xs := [1, 2, 3, 4]
+    assert xs.map(x => x * x) == [1, 4, 9, 16]
+    assert xs.filter(x => x % 2 == 0) == [2, 4]
+    assert xs.reduce(0, (a, x) => a + x) == 10
+    assert xs.map(x => string(x)).osszefuz("") == "1234"
+
+test "beágyazott lista"
+    m := [[1, 2], [3]]
+    m[1].push(4)
+    assert m == [[1, 2], [3, 4]]
+    assert len(m[0]) == 2
+
+test "kiírás szövegként"
+    assert string([1, 2]) == "[1, 2]"
+    assert string(["a"]) == "[\"a\"]"
+
+test "összehasonlítás üres literállal"
+    xs: [int] = []
+    assert xs == []
+    m: {string: int} = {}
+    assert m == {}
+    xs.push(1)
+    assert xs != []

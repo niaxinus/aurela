@@ -1,0 +1,11 @@
+# hiba: 8:6: a(z) 'szur' BPF-programban nem használható: rekordmező írása
+use bpf
+packed record P
+    a: u8
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    p := P(a: u8(1))
+    p.a = u8(2)
+    return bpf.ATENGED
+fn main()
+    x := 1

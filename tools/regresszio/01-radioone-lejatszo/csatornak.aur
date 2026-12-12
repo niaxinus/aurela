@@ -1,0 +1,67 @@
+module csatornak
+use rendszer
+
+# A RadioOne csatornái és a „most szól” adat lekérése az Icecast-szerverről.
+
+pub record Csatorna
+    szam: int
+    nev: string
+    leiras: string
+
+pub const LISTA: [Csatorna] = [
+    Csatorna(szam: 1, nev: "1. csatorna", leiras: "a fő csatorna"),
+    Csatorna(szam: 2, nev: "2. csatorna", leiras: "második csatorna"),
+    Csatorna(szam: 3, nev: "3. csatorna", leiras: "harmadik csatorna"),
+    Csatorna(szam: 4, nev: "Psi Chill", leiras: "pszichedelikus chill"),
+    Csatorna(szam: 5, nev: "Lo-Fi Nyelvtanuló", leiras: "lo-fi angol–magyar nyelvtanuló dalok")
+]
+
+const STREAM = "https://stream.radioone.hu/ch"
+const ALLAPOT = "https://stream.radioone.hu/status-json.xsl"
+
+# A csatorna stream-címe (128 kbps MP3).
+pub fn url(c: Csatorna) -> string
+    return STREAM + string(c.szam)
+
+# Az éppen szóló dal címe a megadott csatornán (curl-lel kéri le a szerver állapotát).
+pub async fn most_szol(szam: int) -> string!
+    json := try await rendszer.kimenet("curl", ["-s", "-f", "--max-time", "5", ALLAPOT])
+    return cim(json, szam)
+
+# Az állapot-JSON-ban a csatornák objektumai „},{”-vel követik egymást;
+# a keresett objektumot a stream-címe (…/chN") azonosítja.
+fn cim(json: string, szam: int) -> string!
+    jel := "/ch" + string(szam) + "\""
+    for darab in json.darabol("},{")
+        if darab.tartalmaz(jel)
+            return json_szoveg(darab, "title")
+    return hiba("a csatorna most nem ad adást")
+
+# Egy JSON-objektum szöveges mezőjének értéke (egyszerű feldolgozás, escape-ekkel).
+fn json_szoveg(obj: string, kulcs: string) -> string!
+    kezdo := "\"" + kulcs + "\":\""
+    i := obj.keres(kezdo)
+    if i < 0
+        return hiba("nincs „" + kulcs + "” mező a válaszban")
+    ertek := ""
+    escape := false
+    kihagy := 0
+    for ch in obj.szelet(i + len(kezdo), len(obj))
+        if kihagy > 0
+            kihagy = kihagy - 1
+        elif escape
+            escape = false
+            if ch == "n" or ch == "t"
+                ertek = ertek + " "
+            elif ch == "u"
+                ertek = ertek + "?"      # \uXXXX – ritka, helyette kérdőjel
+                kihagy = 4
+            else
+                ertek = ertek + ch       # \" \\ \/
+        elif ch == "\\"
+            escape = true
+        elif ch == "\""
+            return ertek
+        else
+            ertek = ertek + ch
+    return hiba("hibás válasz a szervertől")

@@ -1,0 +1,5 @@
+# futás: futásidejű hiba (5. sor): kezeletlen hiba: baj van
+fn f() -> int!
+    return hiba("baj van")
+fn main()
+    x := try f()

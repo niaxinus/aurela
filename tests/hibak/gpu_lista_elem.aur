@@ -1,0 +1,4 @@
+# hiba: 4:18: a(z) 'gpu.map' szám, bool vagy rekord elemű listát vár, nem 'string'
+use gpu
+fn main()
+    a := gpu.map(["a"], s => 1)

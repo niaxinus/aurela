@@ -1,0 +1,11 @@
+# hiba: 8:11: a gyűrűpuffer nem indexelhető; kuld(rekord) / fogad(ms)
+use bpf
+packed record E
+    a: u32
+g: bpf.Gyuru[E] = bpf.gyuru(4096)
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    e := g[0]
+    return bpf.ATENGED
+fn main()
+    x := 1

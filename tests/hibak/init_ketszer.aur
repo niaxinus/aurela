@@ -1,0 +1,8 @@
+# hiba: 5:1: egy modulban csak egy init blokk lehet (az első: 2. sor)
+init
+    a := 1
+
+init
+    b := 2
+fn main()
+    return

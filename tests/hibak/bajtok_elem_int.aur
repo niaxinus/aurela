@@ -1,0 +1,5 @@
+# hiba: 5:12: típushiba: 'u8' várt, de 'int' van (átváltás kiírva, pl. u8(x) vagy int(x))
+fn main()
+    b := bajtok(2)
+    n := 5
+    b[0] = n

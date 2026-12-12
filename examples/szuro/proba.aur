@@ -1,0 +1,75 @@
+# A szűrő önellenőrzése a loopback felületen (root kell): a 127.0.0.2-ről érkező csomagokat a
+# kernelbe töltött XDP-program eldobja, a 127.0.0.3-ról érkezők átjutnak; leválasztás után
+# a tiltott cím csomagja is átjön.
+module proba
+use io (print)
+use bpf
+use ido
+use szuro
+use udp
+
+const PORT = 40404
+
+fn ellenoriz(nev: string, jo: bool) -> bool
+    if jo
+        print("szuro-proba: ok    " + nev)
+    else
+        print("szuro-proba: HIBA  " + nev)
+    return jo
+
+# a várakozó csomagok száma küldő címenként: (tiltott, szabad)
+fn megszamol(vevo: int, tiltott: u32, szabad: u32) -> (int, int)
+    a := 0
+    b := 0
+    while true
+        (felado, _) := udp.fogad(vevo) else =>
+            break
+        if felado == tiltott
+            a = a + 1
+        elif felado == szabad
+            b = b + 1
+    return (a, b)
+
+pub async fn futtat() -> int
+    cel: u32 = 0x7F000001
+    tiltott: u32 = 0x7F000002
+    szabad: u32 = 0x7F000003
+    udp.felulet_fel("lo") else e =>
+        print("szuro-proba: HIBA  " + e)
+        return 1
+    vevo := udp.nyit(cel, PORT) else e =>
+        print("szuro-proba: HIBA  vevő: " + e)
+        return 1
+    a := udp.nyit(tiltott, 0) else e =>
+        print("szuro-proba: HIBA  küldő: " + e)
+        return 1
+    b := udp.nyit(szabad, 0) else e =>
+        print("szuro-proba: HIBA  küldő: " + e)
+        return 1
+    prog := bpf.betolt(szuro.szur, "lo") else e =>
+        print("szuro-proba: HIBA  betöltés: " + e)
+        return 1
+    jo := ellenoriz("betöltve (a kernel ellenőrzője elfogadta), csatolva: lo", true)
+    szuro.tilt(tiltott)
+    for i in 0..3
+        udp.kuld(a, cel, PORT, "tiltott") else e => print("szuro-proba: " + e)
+        udp.kuld(b, cel, PORT, "szabad") else e => print("szuro-proba: " + e)
+    await ido.var(200)
+    (n_tiltott, n_szabad) := megszamol(vevo, tiltott, szabad)
+    jo = ellenoriz($"a tiltott címről nem jött csomag ({n_tiltott})", n_tiltott == 0) and jo
+    jo = ellenoriz($"a szabad címről mind átjött ({n_szabad}/3)", n_szabad == 3) and jo
+    eldobva := szuro.eldobva(tiltott)
+    jo = ellenoriz($"a map szerint {eldobva} eldobott csomag", eldobva == 3) and jo
+    jo = ellenoriz("a tiltólista a vezérlőből olvasható", szuro.tiltottak() == [tiltott]) and jo
+    bpf.levalaszt(prog)
+    udp.kuld(a, cel, PORT, "újra") else e => print("szuro-proba: " + e)
+    await ido.var(200)
+    (utana, _) := megszamol(vevo, tiltott, szabad)
+    jo = ellenoriz($"leválasztás után átjön ({utana}/1)", utana == 1) and jo
+    udp.bezar(a)
+    udp.bezar(b)
+    udp.bezar(vevo)
+    if jo
+        print("szuro-proba: minden ellenőrzés sikeres")
+        return 0
+    return 1

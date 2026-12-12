@@ -1,0 +1,4 @@
+# hiba: 4:12: a(z) '<' nem alkalmazható 'bajtok' és 'bajtok' típusra
+fn main()
+    a := bajtok(1)
+    x := a < bajtok(2)

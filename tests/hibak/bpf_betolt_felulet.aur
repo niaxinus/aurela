@@ -1,0 +1,7 @@
+# hiba: 7:20: XDP-programhoz a hálózati felület neve is kell: bpf.betolt(program, "eth0")
+use bpf
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    return bpf.ATENGED
+fn main()
+    p := bpf.betolt(szur)

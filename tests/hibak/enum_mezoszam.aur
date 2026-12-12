@@ -1,0 +1,5 @@
+# hiba: 5:13: a(z) 'E.A' 2 értéket vár, de 1 kapott
+enum E
+    A(int, string)
+fn main()
+    x := E.A(1)

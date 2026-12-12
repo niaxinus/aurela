@@ -1,0 +1,5 @@
+# hiba: 5:6: a hiba kezeletlen: használd a try-t (továbbadás) vagy az else-t (helyben kezelés)
+fn f() -> int!
+    return 1
+fn main()
+    f()

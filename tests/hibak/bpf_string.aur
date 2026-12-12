@@ -1,0 +1,8 @@
+# hiba: 5:10: a(z) 'szur' BPF-programban nem használható: string (heapfoglalás)
+use bpf
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    s := "szia"
+    return bpf.ATENGED
+fn main()
+    x := 1

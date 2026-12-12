@@ -1,0 +1,86 @@
+module elozmeny
+use fajl
+
+# Az előzmények: minden sikeresen betöltött oldal (idő, cím, oldalcím),
+# szöveges fájlban tárolva (adatkönyvtár/elozmeny.tsv), legfeljebb MAX bejegyzés.
+
+const MAX = 5000
+
+record Bejegyzes
+    ido: string
+    url: string
+    cim: string
+
+lista: [Bejegyzes] = []
+fajlut := ""
+kihagy := ""                     # ezzel kezdődő címeket nem jegyez fel (a saját oldalaink)
+
+pub async fn betolt(konyvtar: string)
+    fajlut = konyvtar + "/elozmeny.tsv"
+    kihagy = "file://" + konyvtar
+    s := await fajl.olvas(fajlut) else => ""
+    for sor in s.darabol("\n")
+        m := sor.darabol("\t")
+        if len(m) >= 3
+            lista.push(Bejegyzes(ido: m[0], url: m[1], cim: m[2]))
+
+# Új bejegyzés; true, ha az előzmény változott (menteni kell).
+pub fn hozzaad(ido: string, url: string, cim: string) -> bool
+    if url == "" or url.kezdodik(kihagy) or url.kezdodik("about:") or url.kezdodik("data:")
+        return false
+    tiszta := cim.csere("\t", " ").csere("\n", " ").levag()
+    if tiszta == ""
+        tiszta = url
+    n := len(lista)
+    if n > 0 and lista[n - 1].url == url
+        utolso := lista[n - 1]           # ugyanaz az oldal újra (frissítés): csak a címet frissíti
+        utolso.cim = tiszta
+        utolso.ido = ido
+        lista[n - 1] = utolso
+        return true
+    lista.push(Bejegyzes(ido: ido, url: url, cim: tiszta))
+    if len(lista) > MAX
+        lista = lista.szelet(len(lista) - MAX, len(lista))
+    return true
+
+pub async fn ment() -> !
+    sorok := lista.map(b => b.ido + "\t" + b.url + "\t" + b.cim)
+    try await fajl.ir(fajlut, sorok.osszefuz("\n") + "\n")
+
+pub fn torol()
+    lista = []
+
+pub fn darab() -> int
+    return len(lista)
+
+# Az előzmények HTML-oldalként, a legfrissebbel kezdve, napok szerint csoportosítva.
+pub fn html() -> string
+    r: [string] = []
+    r.push("<!doctype html><html lang=\"hu\"><head><meta charset=\"utf-8\"><title>Előzmények</title>")
+    r.push("<style>body{font-family:sans-serif;max-width:900px;margin:2em auto;padding:0 1em;color:#222;background:#fafafa}")
+    r.push("h1{font-weight:300}h2{font-size:1em;color:#666;border-bottom:1px solid #ddd;margin-top:2em}")
+    r.push("li{list-style:none;padding:.25em 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}")
+    r.push("ul{padding:0}.ido{color:#999;font-family:monospace;margin-right:1em}a{color:#1a5fb4;text-decoration:none}")
+    r.push("a:hover{text-decoration:underline}.url{color:#999;font-size:.85em;margin-left:.5em}")
+    r.push("@media(prefers-color-scheme:dark){body{background:#1e1e1e;color:#ddd}a{color:#78aeed}h2{border-color:#444}}</style>")
+    r.push("</head><body><h1>Előzmények</h1>")
+    r.push("<p>" + string(len(lista)) + " bejegyzés · törlés: Ctrl+Shift+Del</p>")
+    nap := ""
+    i := len(lista) - 1
+    while i >= 0
+        b := lista[i]
+        d := b.ido.szelet(0, 10)
+        if d != nap
+            if nap != ""
+                r.push("</ul>")
+            r.push("<h2>" + esc(d) + "</h2><ul>")
+            nap = d
+        r.push("<li><span class=\"ido\">" + esc(b.ido.szelet(11, 16)) + "</span><a href=\"" + esc(b.url) + "\">" + esc(b.cim) + "</a><span class=\"url\">" + esc(b.url) + "</span></li>")
+        i = i - 1
+    if nap != ""
+        r.push("</ul>")
+    r.push("</body></html>")
+    return r.osszefuz("\n")
+
+fn esc(s: string) -> string
+    return s.csere("&", "&amp;").csere("<", "&lt;").csere(">", "&gt;").csere("\"", "&quot;")

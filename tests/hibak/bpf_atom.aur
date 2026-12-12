@@ -1,0 +1,8 @@
+# hiba: 5:10: a(z) 'szur' BPF-programban nem használható: atom (futtatókörnyezeti objektum)
+use bpf
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    a := :ok
+    return bpf.ATENGED
+fn main()
+    x := 1

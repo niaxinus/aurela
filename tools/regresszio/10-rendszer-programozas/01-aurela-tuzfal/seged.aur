@@ -1,0 +1,68 @@
+module seged
+use math
+
+# Apró segédfüggvények: számformázás, igazítás, útvonalak.
+
+# Tizedes tört kiírása `jegy` tizedesjeggyel (string(float) helyett, ami 15 jegyet ír).
+pub fn tized(f: float, jegy: int) -> string
+    szorzo := 1
+    for i in 0..jegy
+        szorzo = szorzo * 10
+    n := int(math.kerekit(f * float(szorzo)))
+    elojel := ""
+    if n < 0
+        elojel = "-"
+        n = -n
+    if jegy == 0
+        return elojel + string(n)
+    resz := string(n % szorzo)
+    while len(resz) < jegy
+        resz = "0" + resz
+    return elojel + string(n / szorzo) + "." + resz
+
+pub fn szazalek(p: float) -> string
+    return tized(p * 100.0, 0) + "%"
+
+# Jobbról szóközökkel kitölt n karakterre.
+pub fn igazit(s: string, n: int) -> string
+    ki := s
+    while len(ki) < n
+        ki = ki + " "
+    return ki
+
+# Az utolsó `jel` karakter indexe, vagy -1.
+pub fn utolso(s: string, jel: string) -> int
+    idx := -1
+    for i, ch in s.karakterek()
+        if ch == jel
+            idx = i
+    return idx
+
+# "/etc/ssh/sshd_config" → "/etc/ssh"
+pub fn szulo(ut: string) -> string
+    i := utolso(ut, "/")
+    if i <= 0
+        return "/"
+    return ut.szelet(0, i)
+
+pub fn korlat(x: float, also: float, felso: float) -> float
+    return math.max(also, math.min(felso, x))
+
+# Szöveg két jelölő között: kozott("a=5,b", "a=", ",") → "5"
+pub fn kozott(s: string, elotte: string, utana: string) -> string
+    i := s.keres(elotte)
+    if i < 0
+        return ""
+    resz := s.szelet(i + len(elotte), len(s))
+    j := resz.keres(utana)
+    if j < 0
+        return resz
+    return resz.szelet(0, j)
+
+pub fn egesz(s: string) -> int
+    n := s.levag().egesz() else => 0
+    return n
+
+pub fn tort(s: string) -> float
+    f := s.levag().tort() else => 0.0
+    return f

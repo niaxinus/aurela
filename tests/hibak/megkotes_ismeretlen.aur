@@ -1,0 +1,5 @@
+# hiba: 2:9: ismeretlen megkötés: 'Szamok' (létezik: Szam, Rendezheto, Kulcs)
+fn f[T: Szamok](x: T) -> T
+    return x
+fn main()
+    return

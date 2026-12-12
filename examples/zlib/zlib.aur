@@ -1,0 +1,46 @@
+# A zlib tömörítése biztonságos Aurela-felülettel. Csak ez a modul lát nyers mutatót: kifelé
+# bájtsort és hibaértéket ad (lásd: docs/nyelv.md, Külső függvények).
+unsafe module zlib
+use memoria
+
+extern "z" fn compressBound(hossz: u64) -> u64
+extern "z" fn compress2(cel: mutato, cel_hossz: mutato, forras: bajtok, hossz: u64, szint: i32) -> i32
+extern "z" fn uncompress(cel: mutato, cel_hossz: mutato, forras: bajtok, hossz: u64) -> i32
+
+fn hibakod(kod: i32) -> string
+    if kod == -5
+        return "kevés a hely a kimenetnek"
+    if kod == -4
+        return "elfogyott a memória"
+    if kod == -3
+        return "sérült adat"
+    return "zlib-hiba (" + string(kod) + ")"
+
+# szint: 0 (nincs tömörítés) … 9 (legjobb)
+pub fn tomorit(adat: bajtok, szint: int) -> bajtok!
+    if szint < 0 or szint > 9
+        return hiba("a tömörítés szintje 0..9")
+    hatar := compressBound(u64(len(adat)))
+    cel := memoria.foglal(int(hatar))
+    hossz := memoria.foglal(8)
+    memoria.ir_u64(hossz, hatar)
+    kod := compress2(cel, hossz, adat, u64(len(adat)), i32(szint))
+    ki := memoria.olvas_bajtok(cel, int(memoria.olvas_u64(hossz)))
+    memoria.felszabadit(cel)
+    memoria.felszabadit(hossz)
+    if kod != 0
+        return hiba(hibakod(kod))
+    return ki
+
+# eredeti: a kibontott adat hossza (a zlib-formátum nem tárolja)
+pub fn kibont(adat: bajtok, eredeti: int) -> bajtok!
+    cel := memoria.foglal(eredeti)
+    hossz := memoria.foglal(8)
+    memoria.ir_u64(hossz, u64(eredeti))
+    kod := uncompress(cel, hossz, adat, u64(len(adat)))
+    ki := memoria.olvas_bajtok(cel, int(memoria.olvas_u64(hossz)))
+    memoria.felszabadit(cel)
+    memoria.felszabadit(hossz)
+    if kod != 0
+        return hiba(hibakod(kod))
+    return ki

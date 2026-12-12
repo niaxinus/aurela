@@ -1,0 +1,30 @@
+# Rekordok és értékszemantika: mezőírás, másolás (copy-on-write), listában tárolt rekordok.
+use io (print)
+
+record Reszecske
+    x: float
+    y: float
+    vx: float
+    vy: float
+
+fn leptet(p: Reszecske, dt: float) -> Reszecske
+    p.x = p.x + p.vx * dt
+    p.y = p.y + p.vy * dt
+    if p.x < 0.0 or p.x > 100.0
+        p.vx = -p.vx
+    if p.y < 0.0 or p.y > 100.0
+        p.vy = -p.vy
+    return p
+
+fn main()
+    ps: [Reszecske] = []
+    for i in 0..2000
+        f := float(i)
+        ps.push(Reszecske(x: f / 20.0, y: f / 40.0, vx: 1.0 + f / 500.0, vy: 2.0 - f / 700.0))
+    for lepes in 0..2000
+        for i in 0..len(ps)
+            ps[i] = leptet(ps[i], 0.1)
+    osszeg := 0.0
+    for p in ps
+        osszeg = osszeg + p.x + p.y
+    print(int(osszeg))

@@ -1,0 +1,3 @@
+# hiba: 3:11: a \u után kapcsos zárójelben egy Unicode-kód jön, pl. \u{e9}
+fn main()
+    s := "\u00e9"

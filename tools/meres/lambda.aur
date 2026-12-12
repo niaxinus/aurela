@@ -1,0 +1,14 @@
+# Függvényértékek: map, filter, reduce, closure-hívás.
+use io (print)
+
+fn main()
+    xs: [int] = []
+    for i in 0..200000
+        xs.push(i)
+    osszeg := 0
+    for kor in 0..80
+        szorzo := kor + 1
+        ys := xs.map(x => x * szorzo + 1)
+        zs := ys.filter(x => x % 3 == 0)
+        osszeg = osszeg + zs.reduce(0, (a, x) => a + x % 1000)
+    print(osszeg)

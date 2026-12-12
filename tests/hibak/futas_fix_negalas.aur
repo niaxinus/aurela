@@ -1,0 +1,6 @@
+# futás: futásidejű hiba (5. sor): túlcsordulás: az eredmény nem fér el a(z) i8 típusban (körbeforduló művelet: +% -% *%)
+use io
+fn main()
+    a := i8(-128)
+    b := -a
+    io.print(b)

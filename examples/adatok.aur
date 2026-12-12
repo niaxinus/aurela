@@ -1,0 +1,92 @@
+# Rekordok, listák, stringek – értékszemantika copy-on-write-tal
+module main
+use io (print)
+
+record Pont
+    x: float
+    y: float
+
+record Alakzat
+    nev: string
+    csucsok: [Pont]
+
+const ORIGO = Pont(x: 0.0, y: 0.0)
+
+fn eltol(p: Pont, dx: float, dy: float) -> Pont
+    p.x = p.x + dx          # a paraméter saját másolat: a hívóé nem változik
+    p.y = p.y + dy
+    return p
+
+fn kerulet_kozelito(a: Alakzat) -> float
+    ossz := 0.0
+    i := 0
+    while i < len(a.csucsok)
+        p := a.csucsok[i]
+        q := a.csucsok[(i + 1) % len(a.csucsok)]
+        ossz = ossz + abs(p.x - q.x) + abs(p.y - q.y)
+        i = i + 1
+    return ossz
+
+fn abs(x: float) -> float
+    if x < 0.0
+        return -x
+    return x
+
+fn osszeg(xs: [int]) -> int
+    s := 0
+    i := 0
+    while i < xs.len()
+        s = s + xs[i]
+        i = i + 1
+    return s
+
+fn main()
+    # rekord és pont-szintaxis
+    p := Pont(x: 1.0, y: 2.0)
+    q := p.eltol(10.0, 0.0)
+    print(p)
+    print(q)
+
+    # értékszemantika: b módosítása nem hat a-ra
+    a := Pont(x: 1.0, y: 1.0)
+    b := a
+    b.x = 99.0
+    print(a.x)
+    print(b.x)
+
+    # listák
+    xs := [1, 2, 3]
+    ys := xs
+    ys.push(4)
+    print(xs)
+    print(ys)
+    print(osszeg(ys))
+    print(ys.pop())
+    print(len(ys))
+
+    # rekord listával, beágyazott módosítás
+    negyzet := Alakzat(nev: "négyzet", csucsok: [])
+    negyzet.csucsok.push(ORIGO)
+    negyzet.csucsok.push(Pont(x: 2.0, y: 0.0))
+    negyzet.csucsok.push(Pont(x: 2.0, y: 2.0))
+    negyzet.csucsok.push(Pont(x: 0.0, y: 2.0))
+    masolat := negyzet
+    masolat.csucsok[0].x = -1.0
+    print(negyzet.csucsok[0])
+    print(masolat.csucsok[0])
+    print(kerulet_kozelito(negyzet))
+    print(ORIGO)
+
+    # stringek
+    udv := "Szia, " + negyzet.nev + "!"
+    print(udv)
+    print(len("ő"))
+    print("x = " + string(p.x) + ", lista: " + string(xs))
+    print(udv == "Szia, négyzet!")
+    nevek: [string] = []
+    nevek.push("Anna")
+    nevek.push("Béla")
+    print(nevek)
+    print([[1, 2], [3]])
+    print([true, false] == [true, false])
+    print(negyzet == masolat)

@@ -1,0 +1,419 @@
+module main
+use io
+use fajl
+use protokoll (kuld, bont)
+use url
+use fulek
+use elozmeny
+use konyvjelzo
+use szuro
+use rendszer
+use naplo
+use hibaosszesito
+use noscript
+
+# Aurela böngésző – az „agy”.
+#
+# A Qt6/Chromium héj indítja ezt a programot, és a standard bemenetén küldi az
+# eseményeket (címsor, billentyűk, gombok, betöltött oldalak); az agy a standard
+# kimenetén válaszol parancsokkal. Minden döntés itt születik, a héj csak megjelenít.
+
+const VERZIO = "0.5.0"
+
+# Az agy által kezelt billentyűparancsok; a héj ezeket regisztrálja.
+const BILLENTYUK = ["Ctrl+T", "Ctrl+W", "Ctrl+Shift+T", "Ctrl+Tab", "Ctrl+Shift+Tab",
+                    "Ctrl+L", "Ctrl+H", "Alt+Left", "Alt+Right", "F5", "Ctrl+R",
+                    "Ctrl+Shift+Del", "Ctrl+Q", "Ctrl+D", "Ctrl+Shift+O", "Ctrl+Shift+A", "Ctrl+Shift+J",
+                    "Ctrl+Shift+S"]
+
+adatkonyvtar := ""
+naplofajl := ""
+tiltasok: {int: int} = {}           # fülenként: az aktuális oldalon letiltott kérések
+oldal_host: {int: string} = {}      # fülenként: az aktuális oldal gépneve
+
+fn main()
+    while true
+        sor := await io.sor()
+        if sor == ""
+            break               # a héj bezárult
+        await esemeny(bont(sor))
+
+async fn esemeny(m: [string])
+    nev := m[0]
+    ful := mezo(m, 1)
+    if nev == "INDUL"
+        await indul(mezo(m, 1), mezo(m, 2), mezo(m, 3))
+    elif nev == "CIM"
+        kuld(["MEGNYIT", ful, url.ertelmez(mezo(m, 2))])
+    elif nev == "FUL_NYILT"
+        fulek.nyilt(szam(ful))
+    elif nev == "FUL_AKTIV"
+        fulek.aktival(szam(ful))
+        csillag(ful)
+        kuld(["SZURO_SZAMLALO", ful, string(tiltasok.kap(szam(ful), 0))])
+    elif nev == "URL"
+        fulek.url_beall(szam(ful), mezo(m, 2))
+        csillag(ful)
+        uj_oldal(szam(ful), mezo(m, 2))
+    elif nev == "TILTVA"
+        id := szam(ful)
+        tiltasok[id] = tiltasok.kap(id, 0) + szam(mezo(m, 2))
+        kuld(["SZURO_SZAMLALO", ful, string(tiltasok[id])])
+    elif nev == "OLDALCIM"
+        fulek.cim_beall(szam(ful), mezo(m, 2))
+    elif nev == "MENU_VALASZT"
+        await menu_valaszt(ful, mezo(m, 2))
+    elif nev == "FUL_BEZAR_KER"
+        bezar(szam(ful))
+    elif nev == "BETOLTVE"
+        fulek.betoltve(szam(ful), mezo(m, 2), mezo(m, 3))
+        csillag(ful)
+        if mezo(m, 4) == "1" and elozmeny.hozzaad(mezo(m, 5), mezo(m, 2), mezo(m, 3))
+            await elozmeny.ment() else e => naplo.hibat_ir("elozmeny.ment", e)
+    elif nev == "GOMB"
+        gomb(ful, mezo(m, 2))
+    elif nev == "BILLENTYU"
+        await billentyu(ful, mezo(m, 2))
+    elif nev == "CSILLAG_KATT"
+        await konyvjelzo_valt(ful)
+    elif nev == "NOSCRIPT_KATT"
+        await ns_oldal_valt(ful, false)
+    elif nev == "RENDERER_LEALLT"
+        kuld(["STATUSZ", "Az oldal összeomlott (" + mezo(m, 2) + ") – F5 újratölti. Részletek: Eszközök → Hibaösszesítő"])
+    else
+        naplo.hibat_ir("protokoll", "ismeretlen esemény a héjtól: " + m.osszefuz(" | "))
+
+async fn indul(konyvtar: string, kezdo: string, naplo_ut: string)
+    adatkonyvtar = konyvtar
+    naplofajl = naplo_ut
+    naplo.info("indul", "Aurela agy " + VERZIO)
+    eszkozok_menu_kuld()
+    for b in BILLENTYUK
+        kuld(["GYORSBILLENTYU", b])
+    await elozmeny.betolt(konyvtar)
+    await konyvjelzo.betolt(konyvtar)
+    menu_kuld()
+    await szuro.betolt(konyvtar)
+    szuro_kuld()
+    await noscript.betolt(konyvtar)
+    noscript_kuld()
+    kuld(["UJ_FUL", url.ertelmez(kezdo)])
+    kuld(["STATUSZ", "Aurela böngésző " + VERZIO + " – " + string(elozmeny.darab()) + " előzmény, " + string(szuro.darab()) + " tiltott domain, JavaScript " + string(noscript.darab()) + " oldalon engedélyezve"])
+
+fn gomb(ful: string, nev: string)
+    if nev == "vissza"
+        kuld(["VISSZA", ful])
+    elif nev == "elore"
+        kuld(["ELORE", ful])
+    elif nev == "frissit"
+        kuld(["FRISSIT", ful])
+    elif nev == "uj_ful"
+        uj_ful()
+
+async fn billentyu(ful: string, b: string)
+    if b == "Ctrl+T"
+        uj_ful()
+    elif b == "Ctrl+W"
+        bezar(szam(ful))
+    elif b == "Ctrl+Shift+T"
+        cim := fulek.visszanyit()
+        if cim != ""
+            kuld(["UJ_FUL", cim])
+    elif b == "Ctrl+Tab"
+        kuld(["AKTIVAL", string(fulek.szomszed(1))])
+    elif b == "Ctrl+Shift+Tab"
+        kuld(["AKTIVAL", string(fulek.szomszed(-1))])
+    elif b == "Ctrl+L"
+        kuld(["CIMSOR_FOKUSZ"])
+    elif b == "Ctrl+H"
+        await elozmenyek_mutat()
+    elif b == "Alt+Left"
+        kuld(["VISSZA", ful])
+    elif b == "Alt+Right"
+        kuld(["ELORE", ful])
+    elif b == "F5" or b == "Ctrl+R"
+        kuld(["FRISSIT", ful])
+    elif b == "Ctrl+Shift+Del"
+        elozmeny.torol()
+        await elozmeny.ment() else e => naplo.hibat_ir("elozmeny.torol", e)
+        kuld(["STATUSZ", "Előzmények törölve"])
+    elif b == "Ctrl+Q"
+        kuld(["KILEP"])
+    elif b == "Ctrl+D"
+        await konyvjelzo_valt(ful)
+    elif b == "Ctrl+Shift+O"
+        await sajat_oldal("konyvjelzo.html", konyvjelzo.html())
+    elif b == "Ctrl+Shift+A"
+        await szuro_valt(ful)
+    elif b == "Ctrl+Shift+J"
+        await hibaosszesito_mutat()
+    elif b == "Ctrl+Shift+S"
+        await ns_oldal_valt(ful, false)
+
+# ---- könyvjelzők ----
+
+async fn konyvjelzo_valt(ful: string)
+    oldal := fulek.url_of(szam(ful))
+    if oldal == "" or oldal.kezdodik("file://" + adatkonyvtar)
+        kuld(["STATUSZ", "Erre az oldalra nem tehető könyvjelző"])
+        return
+    felkerult := konyvjelzo.valt(oldal, fulek.cim_of(szam(ful)))
+    await konyvjelzo.ment() else e =>
+        naplo.hibat_ir("konyvjelzo.ment", e)
+        kuld(["STATUSZ", "A könyvjelzők mentése nem sikerült: " + e])
+    menu_kuld()
+    csillag(ful)
+    if felkerult
+        kuld(["STATUSZ", "Könyvjelző hozzáadva"])
+    else
+        kuld(["STATUSZ", "Könyvjelző törölve"])
+
+async fn menu_valaszt(ful: string, id: string)
+    if id == "kj_valt"
+        await konyvjelzo_valt(ful)
+    elif id == "kj_oldal"
+        await sajat_oldal("konyvjelzo.html", konyvjelzo.html())
+    elif id == "sz_valt"
+        await szuro_valt(ful)
+    elif id == "sz_kivetel"
+        await kivetel_valt(ful)
+    elif id == "sz_szerkeszt"
+        megnyit_kulso(szuro.tiltolista_ut())
+        kuld(["STATUSZ", "Mentés után: Szűrő → Listák újratöltése"])
+    elif id == "sz_ujratolt"
+        await szuro_ujratolt()
+    elif id == "sz_letolt"
+        kuld(["STATUSZ", "A nagy tiltólista letöltése folyamatban…"])
+        feladat := nagy_lista_letolt()
+    elif id == "naplo_osszesito"
+        await hibaosszesito_mutat()
+    elif id == "naplo_nyit"
+        megnyit_kulso(naplofajl)
+    elif id == "naplo_torol"
+        await fajl.ir(naplofajl, "") else e => naplo.hibat_ir("naplo_torol", e)
+        kuld(["STATUSZ", "A napló kiürítve"])
+    elif id == "kapcsolok"
+        await kapcsolok_szerkeszt()
+    elif id == "ns_valt"
+        await noscript_valt(ful)
+    elif id == "ns_oldal"
+        await ns_oldal_valt(ful, false)
+    elif id == "ns_ideiglenes"
+        await ns_oldal_valt(ful, true)
+    elif id == "ns_ideiglenes_torol"
+        noscript.ideiglenes_torol()
+        noscript_kuld()
+        kuld(["STATUSZ", "Az ideiglenes engedélyek visszavonva (újratöltés után hat)"])
+    elif id == "ns_szerkeszt"
+        megnyit_kulso(noscript.lista_ut())
+        kuld(["STATUSZ", "Mentés után: NoScript → Lista újratöltése"])
+    elif id == "ns_ujratolt"
+        await noscript.betolt(adatkonyvtar)
+        noscript_kuld()
+        kuld(["STATUSZ", "NoScript: " + string(noscript.darab()) + " engedélyezett oldal"])
+    elif id.kezdodik("kj:")
+        cim := konyvjelzo.url_n(szam(id.szelet(3, len(id))))
+        if cim != ""
+            kuld(["MEGNYIT", ful, cim])
+
+fn menu_kuld()
+    m := ["MENU", "Könyvjelzők"]
+    for x in konyvjelzo.menu()
+        m.push(x)
+    kuld(m)
+
+# ---- napló és hibakeresés ----
+
+const KAPCSOLOK_SABLON = "# Kiegészítő Chromium-kapcsolók: soronként egy, a böngésző újraindítása után hatnak.\n# Hasznos példák (a # törlésével kapcsolhatók be):\n#\n# --disable-accelerated-video-decode   # VA-API videódekódolási hibák (vaapi_wrapper.cc) ellen\n# --disable-gpu-compositing            # GPU-s rajzolási hibák ellen\n# --disable-gpu                        # minden GPU-gyorsítás ki (lassabb)\n# --enable-logging --v=1               # részletesebb Chromium-napló\n"
+
+fn eszkozok_menu_kuld()
+    kuld(["MENU", "Eszközök",
+          "naplo_osszesito", "Hibaösszesítő (Ctrl+Shift+J)",
+          "naplo_nyit", "Napló megnyitása",
+          "naplo_torol", "Napló ürítése",
+          "", "-",
+          "kapcsolok", "Chromium-kapcsolók szerkesztése"])
+
+async fn hibaosszesito_mutat()
+    s := await fajl.olvas(naplofajl) else e =>
+        kuld(["STATUSZ", "A napló nem olvasható: " + e])
+        return
+    await sajat_oldal("hibaosszesito.html", hibaosszesito.html(s, naplofajl, kapcsolok_ut()))
+
+async fn kapcsolok_szerkeszt()
+    ut := kapcsolok_ut()
+    if not fajl.letezik(ut)
+        await fajl.ir(ut, KAPCSOLOK_SABLON) else e => naplo.hibat_ir("kapcsolok", e)
+    megnyit_kulso(ut)
+    kuld(["STATUSZ", "A Chromium-kapcsolók a böngésző újraindítása után hatnak"])
+
+fn kapcsolok_ut() -> string
+    return adatkonyvtar + "/chromium-kapcsolok.txt"
+
+# Fájl megnyitása az asztali alapalkalmazással (szövegszerkesztő).
+fn megnyit_kulso(ut: string)
+    rendszer.indit("xdg-open", [ut]) else e =>
+        naplo.hibat_ir("xdg-open", e)
+        kuld(["STATUSZ", "Nem nyitható meg: " + ut])
+
+# ---- reklám- és követőszűrő ----
+
+# A Szűrő menü; az üres azonosítójú elem csak felirat (nem választható).
+fn szuro_menu_kuld()
+    allapot := "Szűrő: KI – bekapcsolás (Ctrl+Shift+A)"
+    if szuro.be()
+        allapot = "Szűrő: BE – kikapcsolás (Ctrl+Shift+A)"
+    kuld(["MENU", "Szűrő",
+          "", string(szuro.darab()) + " tiltott domain",
+          "sz_valt", allapot,
+          "sz_kivetel", "Kivétel ehhez az oldalhoz be/ki",
+          "", "-",
+          "sz_szerkeszt", "Saját tiltólista szerkesztése",
+          "sz_ujratolt", "Listák újratöltése",
+          "sz_letolt", "Nagy lista letöltése (StevenBlack hosts)"])
+
+fn szuro_kuld()
+    for p in szuro.parancsok()
+        kuld(p)
+    szuro_menu_kuld()
+
+# Új oldal a fülön: más gépnévnél a számláló nullázódik.
+fn uj_oldal(id: int, cim: string)
+    h := url.host(cim)
+    if oldal_host.kap(id, "") != h
+        oldal_host[id] = h
+        tiltasok[id] = 0
+        kuld(["SZURO_SZAMLALO", string(id), "0"])
+
+async fn szuro_valt(ful: string)
+    bekapcsolt := await szuro.valt()
+    szuro_kuld()
+    if bekapcsolt
+        kuld(["STATUSZ", "A szűrő bekapcsolva"])
+    else
+        kuld(["STATUSZ", "A szűrő kikapcsolva"])
+    kuld(["FRISSIT", ful])
+
+async fn kivetel_valt(ful: string)
+    h := url.host(fulek.url_of(szam(ful)))
+    if h == ""
+        kuld(["STATUSZ", "Ehhez az oldalhoz nem adható kivétel"])
+        return
+    felkerult := await szuro.kivetel_valt(h)
+    kuld(szuro.kivetel_parancs())
+    if felkerult
+        kuld(["STATUSZ", "Kivétel: " + h + " – itt a szűrő nem működik"])
+    else
+        kuld(["STATUSZ", "A kivétel törölve: " + h])
+    kuld(["FRISSIT", ful])
+
+async fn szuro_ujratolt()
+    await szuro.betolt(adatkonyvtar)
+    szuro_kuld()
+    kuld(["STATUSZ", "Tiltólista betöltve: " + string(szuro.darab()) + " domain"])
+
+# Háttérfeladat: a főciklus közben tovább fogadja az eseményeket.
+async fn nagy_lista_letolt()
+    await szuro.letolt() else e =>
+        naplo.hibat_ir("szuro.letolt", e)
+        kuld(["STATUSZ", "Hiba: " + e])
+        return
+    await szuro_ujratolt()
+
+# ---- NoScript: JavaScript oldalanként ----
+
+fn noscript_menu_kuld()
+    allapot := "NoScript: KI (JS mindenhol fut) – bekapcsolás"
+    if noscript.be()
+        allapot = "NoScript: BE (JS tiltva) – kikapcsolás"
+    felirat := string(noscript.darab()) + " engedélyezett oldal"
+    if noscript.ideiglenes_darab() > 0
+        felirat = felirat + " + " + string(noscript.ideiglenes_darab()) + " ideiglenes"
+    kuld(["MENU", "NoScript",
+          "", felirat,
+          "ns_oldal", "JavaScript ezen az oldalon be/ki (Ctrl+Shift+S)",
+          "ns_ideiglenes", "Engedélyezés csak a böngésző bezárásáig",
+          "ns_ideiglenes_torol", "Ideiglenes engedélyek visszavonása",
+          "", "-",
+          "ns_valt", allapot,
+          "ns_szerkeszt", "Engedélyezett oldalak szerkesztése",
+          "ns_ujratolt", "Lista újratöltése"])
+
+fn noscript_kuld()
+    for p in noscript.parancsok()
+        kuld(p)
+    noscript_menu_kuld()
+
+# A JS engedélyezése / tiltása az aktuális oldalon, majd újratöltés (az új beállítás így hat).
+async fn ns_oldal_valt(ful: string, csak_ideiglenes: bool)
+    h := url.host(fulek.url_of(szam(ful)))
+    if h == ""
+        kuld(["STATUSZ", "Helyi oldalakon a JavaScript mindig fut"])
+        return
+    if not noscript.be()
+        kuld(["STATUSZ", "A NoScript ki van kapcsolva, a JavaScript mindenhol fut (NoScript menü)"])
+        return
+    t := noscript.talalat(h)
+    if t != "" and t != noscript.kulcs(h)
+        kuld(["STATUSZ", "Visszavonva: " + t + " (és minden aldomainje) – a JavaScript itt már nem fut"])
+    fut := await noscript.oldal_valt(h, csak_ideiglenes)
+    noscript_kuld()
+    if fut and csak_ideiglenes
+        kuld(["STATUSZ", "JavaScript engedélyezve a bezárásig: " + noscript.kulcs(h)])
+    elif fut
+        kuld(["STATUSZ", "JavaScript engedélyezve: " + noscript.kulcs(h)])
+    elif t == noscript.kulcs(h)
+        kuld(["STATUSZ", "JavaScript tiltva: " + t])
+    kuld(["FRISSIT", ful])
+
+async fn noscript_valt(ful: string)
+    be := await noscript.valt()
+    noscript_kuld()
+    if be
+        kuld(["STATUSZ", "NoScript bekapcsolva: a JavaScript csak az engedélyezett oldalakon fut"])
+    else
+        kuld(["STATUSZ", "NoScript kikapcsolva: a JavaScript mindenhol fut"])
+    kuld(["FRISSIT", ful])
+
+# A csillag a címsorban: rajta van-e az oldal a könyvjelzők között.
+fn csillag(ful: string)
+    if konyvjelzo.van(fulek.url_of(szam(ful)))
+        kuld(["CSILLAG", ful, "1"])
+    else
+        kuld(["CSILLAG", ful, "0"])
+
+fn uj_ful()
+    kuld(["UJ_FUL", url.KEZDOLAP])
+    kuld(["CIMSOR_FOKUSZ"])
+
+# Az utolsó fül bezárása az egész böngészőt bezárja.
+fn bezar(id: int)
+    if fulek.darab() <= 1
+        kuld(["KILEP"])
+        return
+    fulek.bezar(id)
+    kuld(["BEZAR", string(id)])
+
+# Az előzményoldalt az agy állítja elő HTML-ként, és új fülön nyitja meg.
+async fn elozmenyek_mutat()
+    await sajat_oldal("elozmeny.html", elozmeny.html())
+
+# Az agy által generált oldal kiírása az adatkönyvtárba, és megnyitása új fülön.
+async fn sajat_oldal(nev: string, tartalom: string)
+    ut := adatkonyvtar + "/" + nev
+    hiba_volt := false
+    await fajl.ir(ut, tartalom) else e =>
+        naplo.hibat_ir("sajat_oldal " + nev, e)
+        kuld(["STATUSZ", "Az oldal nem készült el: " + e])
+        hiba_volt = true
+    if not hiba_volt
+        kuld(["UJ_FUL", "file://" + ut])
+
+# Az i-edik mező, vagy "" ha nincs.
+fn mezo(m: [string], i: int) -> string
+    if i < len(m)
+        return m[i]
+    return ""
+
+fn szam(s: string) -> int
+    return s.egesz() else => -1

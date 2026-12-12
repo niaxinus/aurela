@@ -1,0 +1,99 @@
+module protokoll
+
+# Soronkénti szöveges protokoll az EA-val (AurelaHid.dll-en át). Számok '.' tizedesjellel.
+#
+# EA → robot:
+#   HELLO <szimbolum> <digits> <point> <tickvalue> <ticksize> <minlot> <lotstep> <maxlot>
+#   TICK <time_msc> <bid> <ask>
+#   POS <ticket> <irany: 1 / -1 / 0> <lot> <nyito_ar> <profit>
+#   DEAL <ticket> <eredmeny>
+#   PING
+# robot → EA:
+#   BUY <lot> <sl_pont> <tp_pont> <tick_msc>   (a tick_msc: melyik tick alapján döntött)
+#   SELL <lot> <sl_pont> <tp_pont> <tick_msc>
+#   CLOSE <ticket>
+#   PONG
+#   LOG <szöveg>
+
+pub record Hello
+    szimbolum: string
+    digits: int
+    pont: float
+    minlot: float
+    lotstep: float
+    maxlot: float
+
+pub record Tick
+    ms: int
+    bid: float
+    ask: float
+
+pub record Pozicio
+    ticket: int
+    irany: int
+    lot: float
+    nyito: float
+    profit: float
+
+pub record Deal
+    ticket: int
+    eredmeny: float
+
+# A sor első szava (a parancs).
+pub fn parancs(sor: string) -> string
+    m := sor.darabol("")
+    if len(m) == 0
+        return ""
+    return m[0]
+
+fn mezok(sor: string, db: int) -> [string]!
+    m := sor.darabol("")
+    if len(m) != db
+        return hiba("hibás sor (" + string(db - 1) + " mező kell): " + sor)
+    return m
+
+pub fn hello(sor: string) -> Hello!
+    m := try mezok(sor, 9)
+    d := try m[2].egesz()
+    p := try m[3].tort()
+    mn := try m[6].tort()
+    st := try m[7].tort()
+    mx := try m[8].tort()
+    if p <= 0.0
+        return hiba("érvénytelen point: " + m[3])
+    return Hello(szimbolum: m[1], digits: d, pont: p, minlot: mn, lotstep: st, maxlot: mx)
+
+pub fn tick(sor: string) -> Tick!
+    m := try mezok(sor, 4)
+    ms := try m[1].egesz()
+    b := try m[2].tort()
+    a := try m[3].tort()
+    return Tick(ms: ms, bid: b, ask: a)
+
+pub fn pozicio(sor: string) -> Pozicio!
+    m := try mezok(sor, 6)
+    t := try m[1].egesz()
+    i := try m[2].egesz()
+    l := try m[3].tort()
+    ny := try m[4].tort()
+    pr := try m[5].tort()
+    return Pozicio(ticket: t, irany: i, lot: l, nyito: ny, profit: pr)
+
+pub fn deal(sor: string) -> Deal!
+    m := try mezok(sor, 3)
+    t := try m[1].egesz()
+    e := try m[2].tort()
+    return Deal(ticket: t, eredmeny: e)
+
+pub fn nyitas(irany: int, lot: float, sl: int, tp: int, tick_ms: int) -> string
+    p := "SELL"
+    if irany > 0
+        p = "BUY"
+    return p + " " + string(lot) + " " + string(sl) + " " + string(tp) + " " + string(tick_ms)
+
+pub fn zaras(ticket: int) -> string
+    return "CLOSE " + string(ticket)
+
+# Egy naplósor; a sortörés nem kerülhet bele (az a protokoll sorvége).
+pub fn naplo(s: string) -> string
+    return "LOG " + s.csere("\n", " ")

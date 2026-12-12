@@ -1,0 +1,104 @@
+# A rendszer és a fajl modul rendszerfüggvényei (2.2). A gépet leállító függvényeket
+# (kikapcsol, ujraindit) itt szándékosan nem hívjuk: azokat a QEMU-próba ellenőrzi.
+use rendszer
+use fajl
+use ido
+use halo
+
+fn ideiglenes() -> string
+    return "/tmp/aurela-rendszerteszt-" + string(rendszer.pid())
+
+test "környezeti változók"
+    try rendszer.kornyezet_beallit("AURELA_PROBA", "árvíz")
+    assert rendszer.kornyezet("AURELA_PROBA") == "árvíz"
+    assert rendszer.kornyezet("AURELA_NINCS_ILYEN_VALTOZO") == ""
+    ki := try await rendszer.kimenet("sh", ["-c", "printf %s \"$AURELA_PROBA\""])
+    assert ki == "árvíz"
+
+test "folyamat és felhasználó"
+    assert rendszer.pid() > 1
+    assert rendszer.felhasznalo() >= 0
+    assert len(rendszer.gepnev()) > 0
+
+test "könyvtárak létrehozása, listázása, törlése"
+    alap := ideiglenes()
+    try fajl.uj_konyvtar(alap + "/a/b/c")
+    try fajl.uj_konyvtar(alap + "/a/b/c")
+    assert fajl.konyvtar_e(alap + "/a/b")
+    try await fajl.ir(alap + "/a/z.txt", "z")
+    try await fajl.ir(alap + "/a/ä.txt", "ä")
+    assert (try fajl.lista(alap + "/a")) == ["b", "z.txt", "ä.txt"]
+    try fajl.atnevez(alap + "/a/z.txt", alap + "/a/y.txt")
+    assert (try fajl.lista(alap + "/a")) == ["b", "y.txt", "ä.txt"]
+    try fajl.hivatkozas("y.txt", alap + "/a/h")
+    assert (try await fajl.olvas(alap + "/a/h")) == "z"
+    try fajl.jogok(alap + "/a/y.txt", 0o600)
+    for nev in ["a/h", "a/y.txt", "a/ä.txt", "a/b/c", "a/b", "a", ""]
+        try fajl.torol(alap + "/" + nev)
+    assert not fajl.letezik(alap)
+
+test "hibák szövege"
+    uzenet := ""
+    fajl.lista("/nincs/ilyen") else e =>
+        uzenet = e
+    assert uzenet.kezdodik("nem olvasható a könyvtár: /nincs/ilyen")
+    fajl.torol("/nincs/ilyen") else e =>
+        uzenet = e
+    assert uzenet.kezdodik("nem törölhető: /nincs/ilyen")
+    nem_dir := ideiglenes() + "-fajl"
+    try await fajl.ir(nem_dir, "x")
+    fajl.uj_konyvtar(nem_dir) else e =>
+        uzenet = e
+    assert uzenet.kezdodik("nem hozható létre a könyvtár")
+    try fajl.torol(nem_dir)
+
+test "munkakönyvtár"
+    elotte := rendszer.munkakonyvtar()
+    try rendszer.konyvtarba("/tmp")
+    assert rendszer.munkakonyvtar() == "/tmp"
+    hiba_volt := false
+    rendszer.konyvtarba("/nincs/ilyen") else =>
+        hiba_volt = true
+    assert hiba_volt
+    assert rendszer.munkakonyvtar() == "/tmp"
+    try rendszer.konyvtarba(elotte)
+    assert rendszer.munkakonyvtar() == elotte
+
+test "csatolás jogosultság nélkül hibát ad"
+    if rendszer.felhasznalo() == 0
+        return
+    uzenet := ""
+    rendszer.csatol("none", "/tmp", "tmpfs", "") else e =>
+        uzenet = e
+    assert uzenet.kezdodik("nem csatolható: /tmp")
+
+test "a begyujt nem veszi el a futtatókörnyezet folyamatait"
+    p := try rendszer.indit("true", [])
+    await ido.var(50)
+    assert rendszer.begyujt() == []
+    assert not rendszer.fut(p)
+    assert (try await rendszer.futtat("true", [])) == 0
+
+test "ido.mikro és rendszer.gyerek_cpu"
+    elotte := rendszer.gyerek_cpu()
+    a := ido.mikro()
+    kod := await rendszer.futtat("sh", ["-c", "i=0; while [ $i -lt 3000 ]; do i=$((i+1)); done"]) else => -1
+    assert kod == 0
+    assert ido.mikro() > a
+    utana := rendszer.gyerek_cpu()
+    assert len(utana) == 2
+    assert utana[0] + utana[1] >= elotte[0] + elotte[1]
+
+test "ICMP: ping a loopbackre (ha a socket megnyitható)"
+    s := halo.icmp_nyit() else =>
+        return
+    keres := bajtok([8, 0, 0xF7, 0xFD, 0, 1, 0, 1])
+    halo.icmp_kuld(s, "127.0.0.1", keres) else e =>
+        assert false
+    halo.idokorlat(s, 1000) else => 0
+    v := halo.icmp_fogad(s, 1500) else =>
+        assert false
+        return
+    assert int(v[0]) == 0 or int(v[0]) == 8
+    assert halo.felado(s).kezdodik("127.0.0.1")
+    halo.bezar(s)

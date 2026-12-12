@@ -1,0 +1,5 @@
+# hiba: 2:8: packed record nem lehet generikus
+packed record P[T]
+    a: T
+fn main()
+    x := 1

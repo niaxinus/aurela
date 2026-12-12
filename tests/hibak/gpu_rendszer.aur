@@ -1,0 +1,7 @@
+# hiba: 7:26: ez a függvény nem futtatható GPU-n: a(z) 'math.veletlen_egesz' beépített függvény (5. sor)
+use gpu
+use math
+fn f(x: int) -> int
+    return x + math.veletlen_egesz(1, 6)
+fn main()
+    a := gpu.map([1, 2], f)

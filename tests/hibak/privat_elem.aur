@@ -1,0 +1,4 @@
+# hiba: 4:19: a(z) 'rejtett' privát a(z) 'seged.titkos' modulban (kívülről csak 'pub' elem érhető el)
+use seged.titkos
+fn main()
+    titkos.rejtett()

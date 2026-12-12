@@ -1,0 +1,56 @@
+# Párhuzamos listaműveletek (3.6): a CPU minden magján, szálkezelés nélkül.
+# Fordítás és futtatás: aurela run examples/parhuzamos.aur  (lebegőpontos kódhoz: --profil fast)
+use io (print)
+
+record Termek
+    nev: string
+    ar: int
+    db: int
+
+# a Mandelbrot-halmaz egy pontja: hány lépés után szökik ki (legfeljebb 100)
+fn mandelbrot(i: int) -> int
+    x0 := float(i % 300) / 100.0 - 2.0
+    y0 := float(i / 300) / 100.0 - 1.0
+    x := 0.0
+    y := 0.0
+    n := 0
+    while n < 100 and x * x + y * y <= 4.0
+        t := x * x - y * y + x0
+        y = 2.0 * x * y + y0
+        x = t
+        n = n + 1
+    return n
+
+fn prim(n: int) -> bool
+    if n < 2
+        return false
+    d := 2
+    while d * d <= n
+        if n % d == 0
+            return false
+        d = d + 1
+    return true
+
+fn main()
+    pontok: [int] = []
+    for i in 0..60000
+        pontok.push(i)
+    lepesek := pontok.par_map(mandelbrot)
+    print(lepesek.par_reduce(0, (a, b) => a + b))
+    print(len(lepesek.par_filter(n => n == 100)))
+
+    primek := pontok.par_filter(prim)
+    print(len(primek))
+    print(primek.par_reduce(0, (a, b) => math_max(a, b)))
+
+    # hivatkozásos elemek (rekord, szöveg) is mehetnek; a lambda az elkapott változót olvassa
+    afa := 27
+    termekek := pontok.par_map(i => Termek(nev: "t" + string(i), ar: i % 1000, db: i % 7))
+    brutto := termekek.par_map(t => t.ar * t.db * (100 + afa) / 100)
+    print(brutto.par_reduce(0, (a, b) => a + b))
+    print(termekek.par_filter(t => t.ar == 999 and t.db == 6).map(t => t.nev))
+
+fn math_max(a: int, b: int) -> int
+    if a > b
+        return a
+    return b

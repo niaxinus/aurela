@@ -1,0 +1,4 @@
+# hiba: 4:23: a(z) 'gpu.map' ilyen függvényt vár: fn(int) -> szám vagy bool, de ez 'fn(int) -> string'
+use gpu
+fn main()
+    a := gpu.map([1], x => "a")

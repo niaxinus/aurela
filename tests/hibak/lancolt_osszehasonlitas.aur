@@ -1,0 +1,3 @@
+# hiba: 3:16: az összehasonlítások nem láncolhatók (használj 'and'-et)
+fn main()
+    b := 1 < 2 < 3

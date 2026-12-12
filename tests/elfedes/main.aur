@@ -1,0 +1,8 @@
+use io (print)
+use bpf
+use halo
+
+fn main()
+    print(bpf.nev())
+    c := try halo.feloldas("localhost")
+    print(c)

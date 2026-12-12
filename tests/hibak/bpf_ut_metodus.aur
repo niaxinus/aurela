@@ -1,0 +1,9 @@
+# hiba: 5:30: a(z) 'bpf.Ut' típusnak nincs 'tartalmaz' metódusa (van: vegzodik, kezdodik)
+use bpf
+@bpf("lsm/file_permission")
+fn figyel(k: bpf.Lsm) -> int
+    if k.utvonal(0).tartalmaz("x")
+        return 1
+    return 0
+fn main()
+    x := 1

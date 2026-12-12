@@ -1,0 +1,10 @@
+# hiba: 5:28: a gyűrűpuffer kezdőértéke bpf.gyuru(méret), ahol a méret 4096 és 2^30 közötti kettőhatvány (bájt)
+use bpf
+packed record E
+    a: u32
+g: bpf.Gyuru[E] = bpf.gyuru(5000)
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    return bpf.ATENGED
+fn main()
+    x := 1

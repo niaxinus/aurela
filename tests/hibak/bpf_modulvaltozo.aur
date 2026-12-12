@@ -1,0 +1,10 @@
+# hiba: 6:21: a(z) 'szur' BPF-programban nem használható: modulváltozó használata
+use bpf
+hatar := 100
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    if cs.hossz() > hatar
+        return bpf.ELDOB
+    return bpf.ATENGED
+fn main()
+    x := 1

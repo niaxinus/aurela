@@ -1,0 +1,9 @@
+# hiba: 9:26: ez a függvény nem futtatható GPU-n: rekurzió ('f' önmagát hívja) (7. sor)
+use gpu
+
+fn f(x: int) -> int
+    if x < 1
+        return 0
+    return f(x - 1)
+fn main()
+    a := gpu.map([1, 2], f)

@@ -1,0 +1,5 @@
+# hiba: 5:17: a packed record függvényei: P.olvas(adat, eltolas), P.meret()
+packed record P
+    a: u8
+fn main()
+    n := P.hossz()

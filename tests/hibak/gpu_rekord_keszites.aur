@@ -1,0 +1,11 @@
+# hiba: 11:22: ez a függvény nem futtatható GPU-n: rekord létrehozása (6. sor) (hívásláncon át: f → uj)
+use gpu
+packed record P
+    a: u8
+fn uj(x: u8) -> P
+    return P(a: x)
+fn f(p: P) -> int
+    return int(uj(p.a).a)
+fn main()
+    xs := [P(a: u8(1))]
+    s := gpu.map(xs, f)

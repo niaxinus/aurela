@@ -1,0 +1,7 @@
+# hiba: 4:1: BPF-program nem lehet generikus
+use bpf
+@bpf("xdp")
+fn szur[T](cs: bpf.Xdp) -> int
+    return bpf.ATENGED
+fn main()
+    x := 1

@@ -1,0 +1,5 @@
+# futás: futásidejű hiba (5. sor): az átirányítás nem sikerült: /nincs/ilyen/konyvtar/ki.txt: nincs ilyen fájl vagy könyvtár
+use io
+
+fn main()
+    io.print(1) > "/nincs/ilyen/konyvtar/ki.txt"

@@ -1,0 +1,4 @@
+# hiba: 4:17: a(z) 'gpu.map' 2 argumentumot vár, de 1 kapott
+use gpu
+fn main()
+    a := gpu.map([1])

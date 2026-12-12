@@ -1,0 +1,7 @@
+# hiba: 4:1: BPF-program nem lehet async (a kernelben egy futás egy hívás)
+use bpf
+@bpf("xdp")
+async fn szur(cs: bpf.Xdp) -> int
+    return bpf.ATENGED
+fn main()
+    x := 1

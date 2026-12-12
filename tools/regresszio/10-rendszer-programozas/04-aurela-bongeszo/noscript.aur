@@ -1,0 +1,129 @@
+module noscript
+use fajl
+use url
+
+# NoScript: a JavaScript alapból tiltva van a weboldalakon; oldalanként engedélyezhető
+# (tartósan, vagy csak a böngésző bezárásáig). A listát az agy állítja össze és küldi
+# el a héjnak, amely minden főoldal-navigáció előtt ennek alapján állítja be a fül
+# JavaScript-kapcsolóját. Egy bejegyzés a domaint és minden aldomainjét engedélyezi.
+#
+# Források (adatkönyvtár):
+#   noscript_engedett.txt   – tartósan engedélyezett oldalak, soronként egy domain; # megjegyzés
+#   noscript_allapot.txt    – "be" (JS tiltva) / "ki" (JS mindenhol fut)
+
+const SABLON = "# NoScript: oldalak, ahol a JavaScript futhat (soronként egy domain, aldomainjeivel együtt).\n# A böngészőből a 'JS' gombbal vagy Ctrl+Shift+S-sel is szerkeszthető.\n"
+
+konyvtar := ""
+engedett: [string] = []
+ideiglenes: [string] = []
+bekapcsolva := true
+
+pub async fn betolt(adat: string)
+    konyvtar = adat
+    allapot := await fajl.olvas(ut("noscript_allapot.txt")) else => "be"
+    bekapcsolva = allapot.levag() != "ki"
+    if not fajl.letezik(ut("noscript_engedett.txt"))
+        await fajl.ir(ut("noscript_engedett.txt"), SABLON) else => kihagy()
+    s := await fajl.olvas(ut("noscript_engedett.txt")) else => ""
+    engedett = []
+    for sor in s.darabol("\n")
+        t := sor
+        h := t.keres("#")
+        if h >= 0
+            t = t.szelet(0, h)
+        t = t.levag()
+        if t.tartalmaz("://")
+            t = url.host(t)
+        k := kulcs(t)
+        if k != "" and not engedett.tartalmaz(k)
+            engedett.push(k)
+
+pub fn be() -> bool
+    return bekapcsolva
+
+pub fn darab() -> int
+    return len(engedett)
+
+pub fn ideiglenes_darab() -> int
+    return len(ideiglenes)
+
+pub fn lista_ut() -> string
+    return ut("noscript_engedett.txt")
+
+# A tárolt kulcs: kisbetűs gépnév a "www." előtag nélkül (így a www-s és a www nélküli cím ugyanaz).
+pub fn kulcs(host: string) -> string
+    h := host.kisbetus()
+    if h.kezdodik("www.")
+        h = h.szelet(4, len(h))
+    return h
+
+# Az engedélyező bejegyzés (a gépnév vagy egy szülődomainje), vagy "" ha nincs ilyen.
+pub fn talalat(host: string) -> string
+    h := kulcs(host)
+    while h != ""
+        if engedett.tartalmaz(h) or ideiglenes.tartalmaz(h)
+            return h
+        i := h.keres(".")
+        if i < 0
+            break
+        h = h.szelet(i + 1, len(h))
+    return ""
+
+pub fn ideiglenes_e(bejegyzes: string) -> bool
+    return ideiglenes.tartalmaz(bejegyzes)
+
+# Az oldal engedélyezése / tiltása. Ha már engedélyezett (bármelyik listán, akár egy
+# szülődomain révén), azt a bejegyzést törli; különben felveszi a gépnevet.
+# Visszaad: true, ha az oldalon ezután futhat a JavaScript.
+pub async fn oldal_valt(host: string, csak_ideiglenes: bool) -> bool
+    t := talalat(host)
+    if t != ""
+        i := ideiglenes.keres(t)
+        if i >= 0
+            ideiglenes.torol(i)
+        j := engedett.keres(t)
+        if j >= 0
+            engedett.torol(j)
+            await ment()
+        return false
+    if csak_ideiglenes
+        ideiglenes.push(kulcs(host))
+    else
+        engedett.push(kulcs(host))
+        await ment()
+    return true
+
+pub async fn valt() -> bool
+    bekapcsolva = not bekapcsolva
+    allapot := "ki"
+    if bekapcsolva
+        allapot = "be"
+    await fajl.ir(ut("noscript_allapot.txt"), allapot + "\n") else => kihagy()
+    return bekapcsolva
+
+pub fn ideiglenes_torol()
+    ideiglenes = []
+
+# A héjnak szóló parancsok: az engedélyezett oldalak (tartós + ideiglenes) és az állapot.
+pub fn parancsok() -> [[string]]
+    lista := ["NOSCRIPT_ENGED"]
+    for d in engedett
+        lista.push(d)
+    for d in ideiglenes
+        lista.push(d)
+    allapot := "0"
+    if bekapcsolva
+        allapot = "1"
+    return [lista, ["NOSCRIPT_BE", allapot]]
+
+async fn ment()
+    s := SABLON
+    for d in engedett
+        s = s + d + "\n"
+    await fajl.ir(ut("noscript_engedett.txt"), s) else => kihagy()
+
+fn ut(nev: string) -> string
+    return konyvtar + "/" + nev
+
+fn kihagy()
+    return

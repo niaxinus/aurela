@@ -1,0 +1,3 @@
+# hiba: 3:5: break / continue csak cikluson belül állhat
+fn main()
+    break

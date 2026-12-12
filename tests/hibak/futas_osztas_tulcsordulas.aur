@@ -1,0 +1,6 @@
+# futás: futásidejű hiba (6. sor): egész túlcsordulás osztásnál
+use io
+fn main()
+    n := len(io.argumentumok()) - 1
+    legkisebb := -9223372036854775807 - 1
+    io.print(legkisebb / n)

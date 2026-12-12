@@ -1,0 +1,7 @@
+# hiba: 7:27: ez a függvény nem futtatható GPU-n: atom (futtatókörnyezeti objektum) (4. sor)
+use gpu
+fn f(x: int) -> int
+    a := :ok
+    return x
+fn main()
+    ys := gpu.map([1, 2], f)

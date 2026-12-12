@@ -1,0 +1,278 @@
+module titkosito
+use bit
+use sha256
+use seged
+
+# Bitmanipulációs blokktitkosító.
+#
+# A nyílt szöveg bájtjaiból LANC darabot (3..7) egyetlen 8*LANC bites bitlánccá fűzünk
+# (big-endian), és ezen a bitláncon dolgozunk. Egy bitlánc útja:
+#
+#   x ← x ⊕ előző titkos bitlánc            (láncolás, CBC; az elsőnél a kulcsból jövő IV)
+#   x ← x ⊕ kulcsfolyam                     (minden bitlánchoz más, SHA-256 számlálós módban)
+#   KOROK-szor:
+#     x ← x ⊕ körkulcs
+#     Feistel-lépés a két félen:  (B, J) → (J ⊕ f(B) ⊕ k, B),   f(B) = (B⋘1 ∧ B⋘8) ⊕ B⋘2
+#     bitpermutáció: az i. bit a perm[i]. helyre kerül (a kulcsból kevert sorrend)
+#     forgatás balra a bitlánc szélességén belül
+#
+# A bitlánc hossza (LANC) és egy 8 bites NONCE titkosításkor véletlenül dől el, és NEM
+# kerül a fájlba. Visszafejtéskor a program kikövetkezteti őket: mind az 5 × 256 esetre
+# kiszámolja a 16 bites SHA-címkét, és a stimmelő jelölteket teljesen visszafejti; az
+# a jó, amelyiknek a nyílt szövege a tárolt (maszkolt) SHA-256 lenyomatot adja.
+#
+# Fájlformátum:
+#   "BTK1" (4) | só (16) | eredeti hossz (8) | SHA-címke (2) | maszkolt SHA-256 (32) | titkos bájtok
+# A titkos rész hossza mindig 420 többszöröse (420 = lkkt(3..7)), így a hosszból
+# sem derül ki a bitlánc mérete. A kiegészítés nulla bájtokból áll, ezt is ellenőrizzük.
+#
+# Oktatási célú, saját konstrukció: nem auditált, valódi titkok védelmére AES/ChaCha20 való.
+
+pub const MIN_LANC = 3
+pub const MAX_LANC = 7
+pub const NONCE_DB = 256
+pub const SO_HOSSZ = 16
+const KOROK = 4
+const IGAZITAS = 420
+const KDF_KOROK = 2000
+const MAGIC: [int] = [0x42, 0x54, 0x4B, 0x31]
+const FEJ_HOSSZ = 62
+
+# A bitlánc minden kulcsból származó adata.
+pub record Parameterek
+    lanc: int              # bájtok száma egy bitláncban
+    w: int                 # a bitlánc szélessége bitben (8 * lanc)
+    fel: int               # a Feistel-félek szélessége (w / 2)
+    xor_kulcs: [int]       # körönként egy w bites kulcs
+    feistel_kulcs: [int]   # körönként egy fel bites kulcs
+    forgatas: [int]        # körönként a forgatás mértéke (1..w-1)
+    perm: [int]            # perm[i]: az i. bit új helye
+    inv: [int]             # a permutáció inverze
+    iv: int                # a láncolás kezdőértéke
+    alk: [int]             # a (kulcs, lánc, nonce) hármasból képzett alkulcs
+
+pub record Eredmeny
+    adat: [int]
+    lanc: int
+    nonce: int
+    jeloltek: int          # hány (lánc, nonce) párnál stimmelt a 16 bites címke
+    probalt: int           # hány pár volt összesen
+    sha: [int]             # a visszafejtett adat SHA-256 lenyomata
+
+# ── kulcsok ──────────────────────────────────────────────────────────────────
+
+# Jelszó + só → 32 bájtos kulcs (ismételt SHA-256, hogy a jelszópróbálgatás lassú legyen).
+pub fn kulcs_szarmaztat(jelszo: [int], so: [int]) -> [int]
+    k := sha256.osszeg(seged.osszefuz(so, jelszo))
+    for i in 0..KDF_KOROK
+        k = sha256.osszeg(seged.osszefuz(k, so))
+    return k
+
+fn alkulcs(kulcs: [int], lanc: int, nonce: int) -> [int]
+    m := kulcs
+    m.push(0x41)
+    m.push(lanc)
+    m.push(nonce)
+    return sha256.osszeg(m)
+
+fn cimkezo(alk: [int], jel: int) -> [int]
+    m := alk
+    m.push(jel)
+    return sha256.osszeg(m)
+
+# 16 bites gyorsellenőrző: ezzel szűri a visszafejtő a (lánc, nonce) jelölteket.
+fn sha_cimke(alk: [int]) -> int
+    h := cimkezo(alk, 0x54)
+    return h[0] * 256 + h[1]
+
+fn xor_lista(a: [int], b: [int]) -> [int]
+    ki: [int] = []
+    for i, x in a
+        ki.push(bit.kizaro(x, b[i]))
+    return ki
+
+# n bájt kulcsfolyam: SHA-256(alkulcs ‖ jel ‖ számláló) blokkok egymás után.
+fn kulcsfolyam(alk: [int], jel: int, n: int) -> [int]
+    ki: [int] = []
+    sz := 0
+    while len(ki) < n
+        m := alk
+        m.push(jel)
+        m = seged.hozzafuz_szam(m, sz, 4)
+        for x in sha256.osszeg(m)
+            if len(ki) < n
+                ki.push(x)
+        sz = sz + 1
+    return ki
+
+pub fn parameterek(kulcs: [int], lanc: int, nonce: int) -> Parameterek
+    alk := alkulcs(kulcs, lanc, nonce)
+    w := 8 * lanc
+    fel := w / 2
+    anyag := kulcsfolyam(alk, 1, KOROK * (2 * lanc + 1) + lanc + 2 * w)
+    poz := 0
+    xk: [int] = []
+    fk: [int] = []
+    fo: [int] = []
+    for r in 0..KOROK
+        xk.push(seged.szam(anyag, poz, lanc))
+        poz = poz + lanc
+        fk.push(bit.es(seged.szam(anyag, poz, lanc), bit.maszk(fel)))
+        poz = poz + lanc
+        fo.push(1 + anyag[poz] % (w - 1))
+        poz = poz + 1
+    iv := seged.szam(anyag, poz, lanc)
+    poz = poz + lanc
+
+    # Fisher–Yates keverés a bitpozíciókra
+    perm: [int] = []
+    for i in 0..w
+        perm.push(i)
+    i := w - 1
+    while i > 0
+        j := (anyag[poz] * 256 + anyag[poz + 1]) % (i + 1)
+        poz = poz + 2
+        cs := perm[i]
+        perm[i] = perm[j]
+        perm[j] = cs
+        i = i - 1
+    inv: [int] = []
+    for k in 0..w
+        inv.push(0)
+    for k, hova in perm
+        inv[hova] = k
+
+    return Parameterek(lanc: lanc, w: w, fel: fel, xor_kulcs: xk, feistel_kulcs: fk,
+                       forgatas: fo, perm: perm, inv: inv, iv: iv, alk: alk)
+
+# ── a bitlánc műveletei ──────────────────────────────────────────────────────
+
+fn permutal(x: int, p: [int], w: int) -> int
+    y := 0
+    for i in 0..w
+        if bit.van(x, i)
+            y = bit.beallit(y, p[i])
+    return y
+
+fn kerek_f(b: int, fel: int) -> int
+    return bit.kizaro(bit.es(bit.forgat_balra(b, 1, fel), bit.forgat_balra(b, 8, fel)),
+                      bit.forgat_balra(b, 2, fel))
+
+fn feistel(x: int, fel: int, k: int) -> int
+    bal := bit.jobbra(x, fel)
+    jobb := bit.es(x, bit.maszk(fel))
+    uj_bal := bit.kizaro(bit.kizaro(jobb, kerek_f(bal, fel)), k)
+    return bit.vagy(bit.balra(uj_bal, fel), bal)
+
+fn feistel_vissza(y: int, fel: int, k: int) -> int
+    felso := bit.jobbra(y, fel)
+    bal := bit.es(y, bit.maszk(fel))
+    jobb := bit.kizaro(bit.kizaro(felso, kerek_f(bal, fel)), k)
+    return bit.vagy(bit.balra(bal, fel), jobb)
+
+pub fn blokk_titkosit(p: Parameterek, x0: int) -> int
+    x := x0
+    for r in 0..KOROK
+        x = bit.kizaro(x, p.xor_kulcs[r])
+        x = feistel(x, p.fel, p.feistel_kulcs[r])
+        x = permutal(x, p.perm, p.w)
+        x = bit.forgat_balra(x, p.forgatas[r], p.w)
+    return x
+
+pub fn blokk_visszafejt(p: Parameterek, y0: int) -> int
+    y := y0
+    r := KOROK - 1
+    while r >= 0
+        y = bit.forgat_jobbra(y, p.forgatas[r], p.w)
+        y = permutal(y, p.inv, p.w)
+        y = feistel_vissza(y, p.fel, p.feistel_kulcs[r])
+        y = bit.kizaro(y, p.xor_kulcs[r])
+        r = r - 1
+    return y
+
+# ── titkosítás ───────────────────────────────────────────────────────────────
+
+pub fn titkosit(adat: [int], jelszo: [int], so: [int], lanc: int, nonce: int) -> [int]
+    p := parameterek(kulcs_szarmaztat(jelszo, so), lanc, nonce)
+    n := len(adat)
+    hossz := ((n + IGAZITAS - 1) / IGAZITAS) * IGAZITAS
+    if hossz == 0
+        hossz = IGAZITAS
+    folyam := kulcsfolyam(p.alk, 2, hossz)
+
+    ki := seged.osszefuz(MAGIC, so)
+    ki = seged.hozzafuz_szam(ki, n, 8)
+    ki = seged.hozzafuz_szam(ki, sha_cimke(p.alk), 2)
+    ki = seged.osszefuz(ki, xor_lista(sha256.osszeg(adat), cimkezo(p.alk, 0x48)))
+
+    elozo := p.iv
+    for b in 0..hossz / lanc
+        x := 0
+        for i in 0..lanc
+            k := b * lanc + i
+            v := 0
+            if k < n
+                v = adat[k]
+            x = bit.vagy(bit.balra(x, 8), bit.kizaro(v, folyam[k]))
+        c := blokk_titkosit(p, bit.kizaro(x, elozo))
+        elozo = c
+        for i in 0..lanc
+            ki.push(bit.es(bit.jobbra(c, 8 * (lanc - 1 - i)), 0xFF))
+    return ki
+
+# ── visszafejtés: a rejtett lánchossz és nonce kikövetkeztetése ──────────────
+
+# A teljes (kiegészítéssel együtt visszafejtett) bájtsor.
+fn blokkok_vissza(p: Parameterek, titok: [int]) -> [int]
+    folyam := kulcsfolyam(p.alk, 2, len(titok))
+    ki: [int] = []
+    elozo := p.iv
+    lanc := p.lanc
+    for b in 0..len(titok) / lanc
+        c := seged.szam(titok, b * lanc, lanc)
+        x := bit.kizaro(blokk_visszafejt(p, c), elozo)
+        elozo = c
+        for i in 0..lanc
+            v := bit.es(bit.jobbra(x, 8 * (lanc - 1 - i)), 0xFF)
+            ki.push(bit.kizaro(v, folyam[b * lanc + i]))
+    return ki
+
+# A kiegészítés csupa nulla-e (a titkos rész végének sérülését így is észrevesszük).
+fn ures_kiegeszites(teljes: [int], n: int) -> bool
+    for k in n..len(teljes)
+        if teljes[k] != 0
+            return false
+    return true
+
+pub fn visszafejt(csomag: [int], jelszo: [int]) -> Eredmeny!
+    if len(csomag) < FEJ_HOSSZ or csomag.szelet(0, 4) != MAGIC
+        return hiba("ez nem BTK1 formátumú titkosított adat")
+    so := csomag.szelet(4, 20)
+    n := seged.szam(csomag, 20, 8)
+    cel_cimke := seged.szam(csomag, 28, 2)
+    sha_maszkolt := csomag.szelet(30, FEJ_HOSSZ)
+    titok := csomag.szelet(FEJ_HOSSZ, len(csomag))
+    if len(titok) == 0 or len(titok) % IGAZITAS != 0 or n < 0 or n > len(titok)
+        return hiba("sérült adat: a titkos rész hossza nem stimmel")
+
+    kulcs := kulcs_szarmaztat(jelszo, so)
+    jeloltek := 0
+    probalt := 0
+    lanc := MIN_LANC
+    while lanc <= MAX_LANC
+        for nonce in 0..NONCE_DB
+            probalt = probalt + 1
+            alk := alkulcs(kulcs, lanc, nonce)
+            if sha_cimke(alk) != cel_cimke
+                continue
+            jeloltek = jeloltek + 1
+            p := parameterek(kulcs, lanc, nonce)
+            teljes := blokkok_vissza(p, titok)
+            adat := teljes.szelet(0, n)
+            h := sha256.osszeg(adat)
+            if h == xor_lista(sha_maszkolt, cimkezo(alk, 0x48)) and ures_kiegeszites(teljes, n)
+                return Eredmeny(adat: adat, lanc: lanc, nonce: nonce, jeloltek: jeloltek,
+                                probalt: probalt, sha: h)
+        lanc = lanc + 1
+    return hiba("egyik (lánchossz, nonce) pár sem adta vissza a tárolt SHA-256-ot: hibás jelszó vagy sérült adat ("
+                + string(probalt) + " pár, " + string(jeloltek) + " címke-jelölt)")

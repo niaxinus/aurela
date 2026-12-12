@@ -1,0 +1,205 @@
+module bayes
+use io (print)
+use math
+use konzol
+
+# Naiv Bayes hangulatelemző: egy mondatról megbecsüli, pozitív vagy negatív-e.
+# Szavak gyakoriságát tanulja a példamondatokból; a használat közben is tanul.
+
+const POZITIV_PELDAK = [
+    "ez egy nagyon jó nap",
+    "imádom ezt a zenét",
+    "nagyszerű film volt, nagyon tetszett",
+    "boldog vagyok, minden rendben van",
+    "szuper ötlet, köszönöm szépen",
+    "csodálatos idő van ma",
+    "remek munka, büszke vagyok rád",
+    "örülök, hogy itt vagy",
+    "finom volt az ebéd",
+    "ez a könyv fantasztikus",
+    "nagyon kedves és segítőkész volt",
+    "sikerült a vizsga, végre",
+    "gyönyörű a naplemente",
+    "szeretem a barátaimat",
+    "jól érzem magam",
+    "kiváló minőség, ajánlom mindenkinek",
+    "mosolygok egész nap",
+    "a program tökéletesen működik",
+    "élveztem minden percét",
+    "hálás vagyok mindenért",
+    "ez nem rossz",
+    "vidám és pihentető hétvége volt"
+]
+
+const NEGATIV_PELDAK = [
+    "ez egy borzalmas nap",
+    "utálom ezt a zenét",
+    "unalmas film volt, egyáltalán nem tetszett",
+    "szomorú vagyok, semmi sem sikerül",
+    "rossz ötlet, ne csináld",
+    "pocsék idő van ma",
+    "csalódtam benned",
+    "dühös vagyok rád",
+    "ehetetlen volt az ebéd",
+    "ez a könyv unalmas és hosszú",
+    "goromba és udvariatlan volt",
+    "megbuktam a vizsgán",
+    "fáj a fejem és fáradt vagyok",
+    "elegem van mindenből",
+    "rosszul érzem magam",
+    "gyenge minőség, nem ajánlom",
+    "sírni tudnék",
+    "a program folyton összeomlik",
+    "idegesít ez a hiba",
+    "nem tetszik, ez nem jó",
+    "magányos és reménytelen vagyok",
+    "szörnyű és fárasztó hétvége volt"
+]
+
+# Töltelékszavak: nem hordoznak hangulatot, ezért kihagyjuk őket.
+const TOLTELEK = ["a", "az", "egy", "ez", "ezt", "az", "azt", "és", "is", "van", "volt", "vagyok",
+                  "hogy", "de", "meg", "ma", "itt", "rád", "benned", "magam", "minden", "mindenből"]
+
+pub record Becsles
+    pozitiv: float          # a pozitív hangulat valószínűsége (0..1)
+    jellemzo: [string]      # a döntést leginkább befolyásoló szavak („szó (+)” alakban)
+
+poz_szavak: {string: int} = {}
+neg_szavak: {string: int} = {}
+poz_mondat := 0
+neg_mondat := 0
+poz_ossz := 0           # az összes pozitív szóelőfordulás
+neg_ossz := 0
+szokincs: {string: bool} = {}
+betanitva := false
+
+# Szavakra bontás: kisbetű, írásjelek nélkül. A „nem” a következő szóhoz tapad
+# („nem tetszik” → „nem_tetszik”), így a tagadás is tanulható.
+pub fn szavakra(mondat: string) -> [string]
+    s := mondat.kisbetus()
+    for jel in [".", ",", "!", "?", ";", ":", "\"", "(", ")", "„", "”", "–", "-"]
+        s = s.csere(jel, " ")
+    ki: [string] = []
+    tagad := false
+    for sz in s.darabol("")
+        if TOLTELEK.tartalmaz(sz)
+            continue
+        if sz == "nem" or sz == "ne" or sz == "sem"
+            tagad = true
+            continue
+        if tagad
+            ki.push("nem_" + sz)
+            tagad = false
+        else
+            ki.push(sz)
+    if tagad
+        ki.push("nem")
+    return ki
+
+pub fn tanul(mondat: string, pozitiv: bool)
+    for sz in szavakra(mondat)
+        szokincs[sz] = true
+        if pozitiv
+            poz_szavak[sz] = poz_szavak.kap(sz, 0) + 1
+            poz_ossz = poz_ossz + 1
+        else
+            neg_szavak[sz] = neg_szavak.kap(sz, 0) + 1
+            neg_ossz = neg_ossz + 1
+    if pozitiv
+        poz_mondat = poz_mondat + 1
+    else
+        neg_mondat = neg_mondat + 1
+
+pub fn betanit()
+    if betanitva
+        return
+    for m in POZITIV_PELDAK
+        tanul(m, true)
+    for m in NEGATIV_PELDAK
+        tanul(m, false)
+    betanitva = true
+
+pub fn szokincs_meret() -> int
+    return len(szokincs)
+
+pub fn mondatok_szama() -> int
+    return poz_mondat + neg_mondat
+
+# Egy szó log-esélyhányadosa: ln P(szó | pozitív) − ln P(szó | negatív), Laplace-simítással.
+fn szo_suly(sz: string) -> float
+    v := float(len(szokincs) + 1)
+    pp := (float(poz_szavak.kap(sz, 0)) + 1.0) / (float(poz_ossz) + v)
+    pn := (float(neg_szavak.kap(sz, 0)) + 1.0) / (float(neg_ossz) + v)
+    return math.ln(pp) - math.ln(pn)
+
+pub fn becsul(mondat: string) -> Becsles
+    betanit()
+    pont := math.ln(float(poz_mondat)) - math.ln(float(neg_mondat))
+    sulyok: [float] = []
+    szavak: [string] = []
+    for sz in szavakra(mondat)
+        s := 0.0
+        if szokincs.van(sz)
+            s = szo_suly(sz)
+        elif sz.kezdodik("nem_") and szokincs.van(sz.szelet(4, len(sz)))
+            s = -szo_suly(sz.szelet(4, len(sz)))    # ismeretlen tagadás: a szó ellentéte
+        else
+            continue            # ismeretlen szóról semmit sem tudunk
+        pont = pont + s
+        sulyok.push(s)
+        szavak.push(sz)
+    # a három legnagyobb abszolút súlyú szó
+    jellemzo: [string] = []
+    while len(jellemzo) < 3 and len(sulyok) > 0
+        legjobb := 0
+        for i, s in sulyok
+            if math.abs(s) > math.abs(sulyok[legjobb])
+                legjobb = i
+        irany := "+"
+        if sulyok[legjobb] < 0.0
+            irany = "−"
+        jellemzo.push(szavak[legjobb].csere("nem_", "nem ") + " (" + irany + ")")
+        sulyok.torol(legjobb)
+        szavak.torol(legjobb)
+    return Becsles(pozitiv: 1.0 / (1.0 + math.exp(-pont)), jellemzo: jellemzo)
+
+pub fn kiir_becsles(b: Becsles)
+    p := b.pozitiv
+    cimke := konzol.szin("1;32", "POZITÍV 😊")
+    if p < 0.4
+        cimke = konzol.szin("1;31", "NEGATÍV ☹")
+    elif p < 0.6
+        cimke = konzol.szin("1;33", "SEMLEGES / bizonytalan 😐")
+    print("    " + cimke + "   " + konzol.szin("31", "neg ") + konzol.sav(p, 24)
+          + konzol.szin("32", " poz") + "  " + konzol.szazalek(p))
+    if len(b.jellemzo) > 0
+        print(konzol.halvany("    döntő szavak: " + b.jellemzo.osszefuz(", ")))
+    else
+        print(konzol.halvany("    (egyetlen ismert szó sincs a mondatban – csak találgatok)"))
+
+pub async fn bemutato()
+    betanit()
+    konzol.cim("Hangulatelemző (naiv Bayes)")
+    print("  A gép " + string(mondatok_szama()) + " példamondatból tanult, " + string(szokincs_meret())
+          + " szót ismer. Minden szóhoz megjegyezte, mennyivel")
+    print("  gyakoribb a pozitív vagy a negatív mondatokban, és ezeket a Bayes-tétellel összegzi.")
+    print("  Írj egy mondatot, és megmondom, milyen hangulatú! Ha tévedek, javíts ki – tanulok belőle.")
+    print("  (Enter: vissza a menübe)")
+    while true
+        print("")
+        mondat := await konzol.beker("  mondat> ")
+        if mondat == ""
+            return
+        b := becsul(mondat)
+        kiir_becsles(b)
+        valasz := (await konzol.beker(konzol.halvany("    Valójában milyen? (p: pozitív, n: negatív, Enter: kihagyás) "))).kisbetus()
+        if valasz != "p" and valasz != "n"
+            continue
+        pozitiv := valasz == "p"
+        if pozitiv == (b.pozitiv >= 0.5)
+            print("    Köszönöm! Ezt eltaláltam, és most megerősítettem.")
+            tanul(mondat, pozitiv)
+        else
+            tanul(mondat, pozitiv)
+            print("    Értem, tanultam belőle. Most már " + string(szokincs_meret()) + " szót ismerek. Újra:")
+            kiir_becsles(becsul(mondat))

@@ -1,0 +1,47 @@
+# Áthelyezés (x = f(x), xs[i] = f(xs[i])): a fordító hivatkozásnövelés nélkül adja át az értéket,
+# hogy a hívott helyben módosíthasson. Az értékszemantikának közben meg kell maradnia.
+record Pont
+    x: int
+    y: int
+
+fn tol(p: Pont, d: int) -> Pont
+    p.x = p.x + d
+    return p
+
+fn uj_pont(p: Pont, d: int) -> Pont
+    return Pont(x: p.x + d, y: p.y)
+
+fn hozzaad(xs: [int], v: int) -> [int]
+    xs.push(v)
+    return xs
+
+test "x = f(x) és az alias"
+    p := Pont(x: 1, y: 2)
+    masolat := p
+    p = tol(p, 10)
+    assert p.x == 11
+    assert masolat.x == 1
+    p = uj_pont(p, 1)
+    assert p.x == 12
+
+test "xs[i] = f(xs[i]) és a lista másolata"
+    ps := [Pont(x: 1, y: 0), Pont(x: 2, y: 0)]
+    regi := ps
+    ps[1] = tol(ps[1], 5)
+    assert ps[1].x == 7
+    assert regi[1].x == 2
+    i := 0
+    ps[i] = tol(ps[i], 100)
+    assert ps[0].x == 101 and regi[0].x == 1
+
+test "closure-ben elkapott érték nem változik"
+    xs := [1, 2]
+    f := () => len(xs)
+    xs = hozzaad(xs, 3)
+    assert len(xs) == 3
+    assert f() == 2
+
+test "ugyanaz az érték két argumentumban: nincs áthelyezés"
+    p := Pont(x: 1, y: 1)
+    q := tol(p, p.x)
+    assert q.x == 2 and p.x == 1

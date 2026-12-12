@@ -1,0 +1,12 @@
+# hiba: 8:17: a(z) 'szur' BPF-programban nem használható: nem korlátos ciklus (for a..b, ahol b nem fordításkor ismert)
+use bpf
+
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    n := bpf.cpu()
+    s := 0
+    for i in 0..n
+        s = s + i
+    return bpf.ATENGED
+fn main()
+    x := 1

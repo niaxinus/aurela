@@ -1,0 +1,9 @@
+# hiba: 9:26: ez a függvény nem futtatható GPU-n: rekord (heapfoglalás) (6. sor)
+use gpu
+record P
+    a: int
+fn f(x: int) -> int
+    p := P(a: x)
+    return p.a
+fn main()
+    a := gpu.map([1, 2], f)

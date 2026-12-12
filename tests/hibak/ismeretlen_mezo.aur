@@ -1,0 +1,6 @@
+# hiba: 6:11: a(z) 'P' rekordnak nincs 'z' mezője
+record P
+    x: int
+fn main()
+    p := P(x: 1)
+    q := p.z

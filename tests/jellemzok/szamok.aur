@@ -1,0 +1,64 @@
+# Számok: egész és lebegőpontos műveletek, literálok, átváltások.
+
+test "egész műveletek"
+    assert 7 + 3 == 10
+    assert 7 - 10 == -3
+    assert 6 * 7 == 42
+    assert 7 / 2 == 3
+    assert -7 / 2 == -3
+    assert 7 % 3 == 1
+    assert -7 % 3 == -1
+
+test "precedencia és zárójelek"
+    assert 2 + 3 * 4 == 14
+    assert (2 + 3) * 4 == 20
+    assert -2 * 3 == -6
+    assert 10 - 4 - 3 == 3
+
+test "szám-literálok"
+    assert 1_000_000 == 1000000
+    assert 0xFF == 255
+    assert 0b1010 == 10
+    assert 0o17 == 15
+    assert 0xFFFFFFFFFFFFFFFF == -1
+    assert 1e3 == 1000.0
+    assert 2.5e-1 == 0.25
+
+test "lebegőpontos műveletek"
+    assert 1.5 + 2.25 == 3.75
+    assert 7.0 / 2.0 == 3.5
+    assert 0.1 + 0.2 != 0.3
+    assert 1.0 / 0.0 > 1e300
+
+test "átváltások"
+    assert float(3) == 3.0
+    assert int(3.99) == 3
+    assert int(-3.99) == -3
+    assert int(true) == 1
+    assert int(false) == 0
+    assert string(42) == "42"
+    assert string(3.0) == "3.0"
+    assert string(1.5) == "1.5"
+    assert string(true) == "true"
+
+test "összehasonlítás"
+    assert 1 < 2
+    assert 2 <= 2
+    assert 3 > 2
+    assert 2.5 >= 2.5
+    assert 1 != 2
+
+fn oszt(a: int, b: int) -> int
+    return a / b
+
+fn maradek(a: int, b: int) -> int
+    return a % b
+
+test "osztás változó osztóval"
+    assert oszt(7, 2) == 3
+    assert oszt(-7, 2) == -3
+    assert oszt(7, -1) == -7
+    assert maradek(7, -1) == 0
+    assert maradek(-7, 3) == -1
+    legnagyobb := 9223372036854775807
+    assert oszt(legnagyobb, -1) == -legnagyobb

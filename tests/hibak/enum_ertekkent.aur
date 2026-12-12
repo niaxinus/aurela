@@ -1,0 +1,5 @@
+# hiba: 5:11: a(z) 'E.A' változatnak 1 mezője van: E.A(…)
+enum E
+    A(int)
+fn main()
+    x := E.A

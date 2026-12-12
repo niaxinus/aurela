@@ -1,0 +1,65 @@
+# Függvények értékként, lambdák, elkapás.
+
+record Gomb
+    nev: string
+    kattintas: fn(int) -> int
+
+fn duplaz(x: int) -> int
+    return x * 2
+
+fn alkalmaz(f: fn(int) -> int, x: int) -> int
+    return f(x)
+
+fn szorzo(n: int) -> fn(int) -> int
+    return x => x * n
+
+fn fakt(n: int) -> int
+    if n <= 1
+        return 1
+    return n * fakt(n - 1)
+
+test "nevesített függvény és lambda átadása"
+    assert alkalmaz(duplaz, 21) == 42
+    assert alkalmaz(x => x + 1, 41) == 42
+
+test "lambda kiírt típussal és paraméter nélkül"
+    f := (x: int) => x * 3
+    assert f(2) == 6
+    g := () => "kész"
+    assert g() == "kész"
+    h := (a: int, b: int) => a - b
+    assert h(5, 3) == 2
+
+test "többsoros lambda"
+    besorol := (x: int) =>
+        if x < 0
+            return "negatív"
+        return "nemnegatív"
+    assert besorol(-1) == "negatív"
+    assert besorol(1) == "nemnegatív"
+
+test "elkapás létrehozáskor, érték szerint"
+    n := 3
+    f := (x: int) => x * n
+    n = 10
+    assert f(2) == 6
+
+test "függvényt visszaadó függvény"
+    harom := szorzo(3)
+    assert harom(5) == 15
+    assert szorzo(2)(4) == 8
+
+test "záró lambda"
+    xs := [1, 2, 3]
+    osszeg := xs.reduce(0) (acc, x) =>
+        return acc + x
+    assert osszeg == 6
+
+test "függvény rekordmezőben és listában"
+    g := Gomb(nev: "ok", kattintas: duplaz)
+    assert g.kattintas(4) == 8
+    fs := [duplaz, szorzo(10)]
+    assert fs[1](2) == 20
+
+test "rekurzió"
+    assert fakt(10) == 3628800

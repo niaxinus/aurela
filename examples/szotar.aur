@@ -1,0 +1,65 @@
+# Szótárak: {K: V}, beszúrási sorrend, értékszemantika
+module main
+use io (print)
+
+record Diak
+    nev: string
+    jegyek: [int]
+
+gyorsitotar: {int: int} = {}          # modulállapot: memoizált fibonacci
+
+fn fib(n: int) -> int
+    if n < 2
+        return n
+    if gyorsitotar.van(n)
+        return gyorsitotar[n]
+    v := fib(n - 1) + fib(n - 2)
+    gyorsitotar[n] = v
+    return v
+
+fn szogyakorisag(szoveg: string) -> {string: int}
+    db: {string: int} = {}
+    for szo in szoveg.kisbetus().darabol("")
+        db[szo] = db.kap(szo, 0) + 1
+    return db
+
+fn main()
+    korok := {"Anna": 31, "Béla": 42}
+    korok["Cecil"] = 25
+    korok["Anna"] = 32
+    print(korok)
+    print(korok["Béla"])
+    print(len(korok))
+    print(korok.van("Dóra"))
+    print(korok.kap("Dóra", -1))
+
+    # értékszemantika: a másolat módosítása nem hat az eredetire
+    masolat := korok
+    masolat.torol("Béla")
+    print(korok.kulcsok())
+    print(masolat.kulcsok())
+    print(korok == masolat)
+
+    for nev, kor in korok
+        print(nev + ": " + string(kor))
+
+    print(szogyakorisag("a kutya és a macska és a hal"))
+
+    # értékként lista, beágyazott módosítás
+    csoportok: {string: [string]} = {}
+    for nev in ["Anna", "Ábel", "Béla", "Bori", "Cili"]
+        betu := nev[0]
+        if not csoportok.van(betu)
+            csoportok[betu] = []
+        csoportok[betu].push(nev)
+    print(csoportok)
+
+    naplo: {int: Diak} = {}
+    naplo[1] = Diak(nev: "Anna", jegyek: [5, 4])
+    naplo[1].jegyek.push(5)
+    print(naplo[1])
+    print(naplo.ertekek().map(d => d.jegyek.reduce(0, (a, j) => a + j)))
+
+    print(fib(80))
+    print(len(gyorsitotar))
+    gyorsitotar = {}

@@ -1,0 +1,4 @@
+# hiba: 2:17: a konstans értéke: osztás nullával
+const ROSSZ = 1 / 0
+fn main()
+    return

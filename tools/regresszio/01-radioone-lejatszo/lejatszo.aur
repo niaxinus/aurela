@@ -1,0 +1,44 @@
+module lejatszo
+use rendszer
+use ido
+
+# A hangot egy külső lejátszóprogram adja, háttérfolyamatként.
+# A modul rejtett állapota: a futó folyamat azonosítója.
+
+pid := 0
+
+const PROGRAMOK = ["mpv", "ffplay", "mpg123"]
+
+fn argumentumok(prog: string, url: string) -> [string]
+    if prog == "mpv"
+        return ["--no-video", "--really-quiet", "--no-input-terminal", url]
+    if prog == "ffplay"
+        return ["-nodisp", "-loglevel", "quiet", url]
+    return ["-q", url]
+
+# Elindítja az url lejátszását (az előzőt leállítja); az eredmény a használt program neve.
+# Sorban próbálja a lejátszókat; azt fogadja el, amelyik 1,5 mp után is fut.
+pub async fn indit(url: string) -> string!
+    leallit()
+    ok := "nincs telepített lejátszó (mpv, ffplay vagy mpg123)"
+    for prog in PROGRAMOK
+        p := rendszer.indit(prog, argumentumok(prog, url)) else =>
+            continue
+        pid = p
+        await ido.var(1500)
+        if rendszer.fut(p)
+            return prog
+        if pid == p
+            pid = 0
+        ok = prog + ": nem sikerült elindítani a lejátszást (elérhető a stream?)"
+    return hiba(ok)
+
+# Leállítja a lejátszást (ha szól valami).
+pub fn leallit()
+    if pid != 0
+        rendszer.leallit(pid)
+        pid = 0
+
+# Szól-e még a lejátszó.
+pub fn szol() -> bool
+    return pid != 0 and rendszer.fut(pid)

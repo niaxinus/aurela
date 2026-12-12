@@ -1,0 +1,60 @@
+module szimulacio
+use io (print)
+use seged (szazalek, igazit)
+use halozat (Kapcsolat)
+use integritas (Valtozas)
+use ssh_figyelo (Incidens)
+
+# Az SSH × fájlváltozás algoritmus bemutatása kitalált adatokon (root és valódi támadás nélkül).
+
+fn ssh_kapcsolat(ip: string, port: int) -> Kapcsolat
+    return Kapcsolat(proto: "tcp", allapot: "ESTAB", helyi_ip: "192.168.0.101", helyi_port: 22,
+        tavoli_ip: ip, tavoli_port: port, folyamat: "sshd", pid: 0, irany: "be",
+        kuldott: 0, fogadott: 0, kulcs: "tcp|" + ip + "|" + string(port))
+
+fn valtozas(ut: string, tipus: string, suly: float, suid: bool) -> Valtozas
+    return Valtozas(ut: ut, tipus: tipus, suly: suly, reszlet: "", suid: suid)
+
+fn kiir(cim: string, incidensek: [Incidens])
+    print("")
+    print("── " + cim)
+    for inc in incidensek
+        ip := inc.ip
+        if ip == ""
+            ip = "(nincs SSH)"
+        print("   " + igazit(ssh_figyelo.SZINT_NEVEK[inc.szint], 15) + igazit(szazalek(inc.osszpont), 6) +
+            igazit(ip, 17) + inc.tipus + " " + inc.ut)
+        print("      változás pontja " + szazalek(inc.pont) + " · " + inc.okok.osszefuz(", "))
+
+pub fn futtat()
+    print("SSH × fájlváltozás – szimuláció")
+    print("szintek: ≥30% FIGYELMEZTETÉS, ≥60% RIASZTÁS, ≥85% KRITIKUS (védelmi módban: IP tiltása)")
+    # előzmény: a gazda gépe 6 rendes munkamenettel ismert, a .bashrc rutinszerűen változik
+    ssh_figyelo.betolt("I\t192.168.0.50\t6\nO\t192.168.0.50|*\t6\nO\t192.168.0.50|21\t4\nU\t/home/en/.bashrc\t4\n")
+    t := 1_800_000_000
+    ora := 21
+
+    # 1. ismert gép a helyi hálózatról, a szokott órában, a .bashrc-t szerkeszti
+    ssh_figyelo.frissit([ssh_kapcsolat("192.168.0.50", 50122)], t, ora, 0)
+    kiir("1. ismert LAN-gép (192.168.0.50) szerkeszti a ~/.bashrc-t, 25 perccel belépés után",
+        ssh_figyelo.ertekel([valtozas("/home/en/.bashrc", "módosult", 0.7, false)], t + 1500, ora))
+    ssh_figyelo.frissit([], t + 1600, ora, 0)
+
+    # 2. ismeretlen külső IP, 3 hajnalban, belépés után azonnal perzisztenciát épít
+    t2 := t + 20_000
+    ssh_figyelo.frissit([ssh_kapcsolat("185.220.101.7", 40111)], t2, 3, 0)
+    ssh_figyelo.frissit([ssh_kapcsolat("185.220.101.7", 40111)], t2 + 40, 3, 4)   # 4 új kimenő cél
+    kiir("2. ismeretlen IP (185.220.101.7): 1 perc után új SSH-kulcs",
+        ssh_figyelo.ertekel([valtozas("/home/en/.ssh/authorized_keys", "módosult", 1.0, false)], t2 + 60, 3))
+    kiir("   … majd cron-feladat és SUID-bináris",
+        ssh_figyelo.ertekel([valtozas("/etc/cron.d/frissites", "új", 0.9, false),
+            valtozas("/usr/local/bin/.x", "jogok", 0.7, true)], t2 + 90, 3))
+
+    # 3. senki nincs bent SSH-n, mégis változik a sudoers
+    ssh_figyelo.frissit([], t2 + 10_000, 3, 0)       # kilépés
+    ssh_figyelo.frissit([], t2 + 10_200, 3, 0)       # az utóhatás-ablak is lejárt
+    kiir("3. SSH nélkül változik az /etc/sudoers (helyi kártevő vagy rendszerfrissítés?)",
+        ssh_figyelo.ertekel([valtozas("/etc/sudoers", "módosult", 1.0, false)], t2 + 10_300, 3))
+    print("")
+    print("A valódi futásban a riasztásokra adott 'enged' / 'tilt' visszajelzés módosítja a")
+    print("rutin- és IP-ismertségi számlálókat, így a modell a saját gépedhez igazodik.")

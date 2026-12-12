@@ -1,0 +1,114 @@
+# A bajtok típus: bájtsor elemenként egy bájttal (u8), értékszemantikával.
+use rendszer
+use fajl
+
+record Csomag
+    fej: bajtok
+    nev: string
+
+async fn olvas_kivul(b: bajtok, i: int) -> u8
+    return b[i]
+
+async fn szam_kivul(b: bajtok) -> u32
+    return b.u32_be(2)
+
+async fn rossz_lista() -> bajtok
+    xs := [1, 256]
+    return bajtok(xs)
+
+test "létrehozás"
+    assert len(bajtok()) == 0
+    assert len(bajtok(4)) == 4
+    assert bajtok(3) == bajtok([0, 0, 0])
+    b := bajtok("árvíz")
+    assert len(b) == 7
+    assert b[0] == 0xC3
+    xs: [u8] = [1, 2, 255]
+    assert bajtok(xs).lista() == xs
+    assert string(bajtok([1, 2, 255])) == "bajtok([1, 2, 255])"
+
+test "elemek írása, push, pop, hozzáfűzés"
+    b := bajtok(2)
+    b[0] = 0xAB
+    b[1] = 7
+    b.push(255)
+    assert b == bajtok([0xAB, 7, 255])
+    assert b.pop() == 255
+    b.hozzafuz(bajtok("ok"))
+    assert b.hex() == "ab076f6b"
+    b.hozzafuz(b)
+    assert len(b) == 8
+
+test "értékszemantika"
+    a := bajtok([1, 2, 3])
+    c := a
+    c[0] = 9
+    assert a[0] == 1
+    assert c[0] == 9
+    p := Csomag(fej: a, nev: "x")
+    p.fej[1] = 8
+    p.fej.push(4)
+    assert p.fej == bajtok([1, 8, 3, 4])
+    assert a == bajtok([1, 2, 3])
+    lista := [a, a]
+    lista[1][2] = 0
+    assert lista[0] == a
+    assert lista[1] == bajtok([1, 2, 0])
+
+test "összefűzés, szelet, keresés, bejárás"
+    b := bajtok("fej") + bajtok([0]) + bajtok("törzs")
+    assert len(b) == 10
+    assert b.szelet(0, 3) == bajtok("fej")
+    assert b.szelet(8, 100) == bajtok("zs")
+    assert b.keres(bajtok([0])) == 3
+    assert b.keres(bajtok("nincs")) == -1
+    osszeg := 0
+    for x in bajtok([1, 2, 3])
+        osszeg = osszeg + int(x)
+    assert osszeg == 6
+    for i, x in bajtok([10, 20])
+        assert int(x) == 10 * (i + 1)
+
+test "szöveggé alakítás UTF-8 ellenőrzéssel"
+    s := try bajtok("árvíztűrő").szoveg()
+    assert s == "árvíztűrő"
+    uzenet := ""
+    bajtok([0x61, 0xC3]).szoveg() else e =>
+        uzenet = e
+    assert uzenet == "érvénytelen UTF-8 a(z) 1. bájtnál"
+    bajtok([0xED, 0xA0, 0x80]).szoveg() else e =>
+        uzenet = e
+    assert uzenet == "érvénytelen UTF-8 a(z) 0. bájtnál"
+
+test "számok olvasása bájtsorrend szerint"
+    b := bajtok([0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC, 0xDE, 0xF0])
+    assert b.u16_be(0) == 0x1234
+    assert b.u16_le(0) == 0x3412
+    assert b.u32_be(2) == 0x56789ABC
+    assert b.u32_le(4) == 0xF0DEBC9A
+    assert b.u64_be(0) == 0x123456789ABCDEF0
+    assert b.u64_le(0) == 0xF0DEBC9A78563412
+
+test "határon kívül: futásidejű hiba"
+    e := ""
+    await rendszer.vedett(olvas_kivul(bajtok(2), 2)) else h =>
+        e = h
+    assert e == "futásidejű hiba (10. sor): index a bájtsor határán kívül: 2 (a hossza: 2)"
+    await rendszer.vedett(szam_kivul(bajtok(5))) else h =>
+        e = h
+    assert e == "futásidejű hiba (13. sor): 4 bájt a(z) 2. helytől nem fér el a bájtsorban (a hossza: 5)"
+    await rendszer.vedett(rossz_lista()) else h =>
+        e = h
+    assert e == "futásidejű hiba (17. sor): a lista 1. eleme nem bájt (0..255): 256"
+
+test "nyers fájl-I/O"
+    ut := "/tmp/aurela-bajtok-" + string(rendszer.pid())
+    adat := bajtok([0, 1, 2, 254, 255]) + bajtok("\n")
+    try await fajl.ir_nyers(ut, adat)
+    assert (try await fajl.olvas_nyers(ut)) == adat
+    assert (try await fajl.olvas_bajtok(ut)) == [0, 1, 2, 254, 255, 10]
+    try fajl.torol(ut)
+    hiba_volt := false
+    await fajl.olvas_nyers(ut) else =>
+        hiba_volt = true
+    assert hiba_volt

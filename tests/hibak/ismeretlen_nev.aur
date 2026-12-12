@@ -1,0 +1,4 @@
+# hiba: 4:14: ismeretlen név: 'nincs'
+use io
+fn main()
+    io.print(nincs)

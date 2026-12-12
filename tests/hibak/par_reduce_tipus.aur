@@ -1,0 +1,3 @@
+# hiba: 3:31: típushiba: 'int' várt, de 'float' van (használd: int(x))
+fn main()
+    s := [1, 2, 3].par_reduce(0.0, (a, x) => a + x)

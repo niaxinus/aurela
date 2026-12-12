@@ -1,0 +1,5 @@
+# hiba: 2:9: a 'mutato' (nyers C-mutató) csak unsafe module-ban használható
+fn f(p: mutato)
+    return
+fn main()
+    return

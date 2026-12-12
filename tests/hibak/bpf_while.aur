@@ -1,0 +1,10 @@
+# hiba: 6:5: a(z) 'szur' BPF-programban nem használható: nem korlátos ciklus (while)
+use bpf
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    n := cs.hossz()
+    while n > 0
+        n = n - 1
+    return bpf.ATENGED
+fn main()
+    x := 1

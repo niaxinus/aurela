@@ -1,0 +1,7 @@
+# hiba: 7:20: a(z) 'legnagyobb' T típusparaméterének megkötése Rendezheto (rendezhető: szám, string vagy atom), de 'P' nem ilyen
+record P
+    x: int
+fn legnagyobb[T: Rendezheto](xs: [T]) -> T
+    return xs[0]
+fn main()
+    a := legnagyobb([P(x: 1)])

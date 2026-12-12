@@ -1,0 +1,73 @@
+module seged
+
+# Apró szövegkezelő segédfüggvények (a 01-aurela-tuzfal/seged.aur mintájára).
+
+# Jobbról szóközökkel kitölt n karakterre.
+pub fn igazit(s: string, n: int) -> string
+    ki := s
+    while len(ki) < n
+        ki = ki + " "
+    return ki
+
+# Szöveg két jelölő között: kozott("a=5,b", "a=", ",") → "5"
+pub fn kozott(s: string, elotte: string, utana: string) -> string
+    i := s.keres(elotte)
+    if i < 0
+        return ""
+    resz := s.szelet(i + len(elotte), len(s))
+    j := resz.keres(utana)
+    if j < 0
+        return resz
+    return resz.szelet(0, j)
+
+pub fn egesz(s: string) -> int
+    n := s.levag().egesz() else => 0
+    return n
+
+# Bájtszám emberi alakban: 81070526464 → "75,5 GiB"
+pub fn meret(b: int) -> string
+    egysegek := ["B", "KiB", "MiB", "GiB", "TiB"]
+    e := 0
+    tized := b * 10
+    while tized >= 10240 and e < 4
+        tized = tized / 1024
+        e = e + 1
+    if e == 0
+        return string(b) + " B"
+    return string(tized / 10) + "," + string(tized % 10) + " " + egysegek[e]
+
+# A szöveg nem üres sorai, levágva.
+pub fn sorok(s: string) -> [string]
+    ki: [string] = []
+    for sor in s.darabol("\n")
+        l := sor.levag()
+        if l != ""
+            ki.push(l)
+    return ki
+
+# Egy argumentum terminálon megjeleníthető alakja (szóköz / különleges jel esetén idézőjelben).
+pub fn idez(a: string) -> string
+    if a == ""
+        return "''"
+    kell := false
+    for ch in a
+        if ch == " " or ch == "'" or ch == "\"" or ch == "|" or ch == "$" or ch == "\\" or ch == ";" or ch == "\n"
+            kell = true
+    if not kell
+        return a
+    return "'" + a.csere("'", "'\\''") + "'"
+
+# "/dev/nvme0n1p2[/@]" → "/dev/nvme0n1p2"
+pub fn forras_eszkoz(s: string) -> string
+    l := s.levag()
+    i := l.keres("[")
+    if i < 0
+        return l
+    return l.szelet(0, i)
+
+# "/dev/nvme0n1p2[/@]" → "@"
+pub fn forras_alkotet(s: string) -> string
+    k := kozott(s.levag(), "[", "]")
+    if k.kezdodik("/")
+        return k.szelet(1, len(k))
+    return k

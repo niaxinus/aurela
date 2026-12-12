@@ -1,0 +1,95 @@
+module atiras
+use enigma
+
+# Szöveg ↔ Enigma-betűk.
+#
+# 1) Történelmi átírás (szöveg mód, veszteséges) – ahogy a rádiós kezelők csinálták:
+#    - csak A–Z marad; az ékezet lekerül (á → A, ő → O, ß → SS)
+#    - a szóköz és a mondatvég (. ! ?) helyén X áll (a németek is X-szel jelölték)
+#    - vessző, kettőspont, kötőjel, zárójel, idézőjel helyén Y
+#    - a számjegyeket betűvel írják ki (a németek is: NULACHTDREINUL), itt magyarul: KETTONULLA…
+#    - minden más jel elmarad; a kimenet 5 betűs csoportokban megy
+# 2) Veszteségmentes bájt ↔ betű átalakítás (fájl mód): minden bájt két betű (A–P, felső és
+#    alsó 4 bit), így bármilyen fájl átmehet a 26 betűs gépen, és bitre pontosan visszajön.
+
+const EKEZET = "ÁÀÂÄÃÅÉÈÊËÍÌÎÏÓÒÔÖŐÕØÚÙÛÜŰÇÑÝ"
+const ALAPBETU = "AAAAAAEEEEIIIIOOOOOOOUUUUUCNY"
+const SZAMOK: [string] = ["NULLA", "EGY", "KETTO", "HAROM", "NEGY", "OT", "HAT", "HET", "NYOLC", "KILENC"]
+const SZOKOZ = " \t\n.!?"
+const VESSZO = ",;:-–—()[]\"'„”»«/"
+
+pub fn tortenelmi(s: string) -> [int]
+    ki: [string] = []
+    elvalaszto := true            # a szöveg elején nem kell X
+    for ch0 in s.csere("ß", "SS").nagybetus()
+        ch := ch0
+        e := EKEZET.keres(ch)
+        if e >= 0
+            ch = ALAPBETU[e]
+        if enigma.ABC.keres(ch) >= 0
+            ki.push(ch)
+            elvalaszto = false
+        elif "0123456789".keres(ch) >= 0
+            ki.push(SZAMOK["0123456789".keres(ch)])
+            elvalaszto = false
+        elif SZOKOZ.tartalmaz(ch)
+            if not elvalaszto
+                ki.push("X")
+                elvalaszto = true
+        elif VESSZO.tartalmaz(ch)
+            if not elvalaszto
+                ki.push("Y")
+                elvalaszto = true
+    if elvalaszto and len(ki) > 0
+        ki.pop()                  # a végén nem kell elválasztó
+    return enigma.betusor(ki.osszefuz("")) else => []
+
+# A visszafejtett betűsor olvashatóbb alakja (becslés): X → szóköz, Y → vessző, kivéve ha az Y
+# egy magyar kettős betű (GY, LY, NY, TY) része.
+pub fn olvashato(betuk: string) -> string
+    ki: [string] = []
+    elozo := ""
+    for ch in betuk
+        if ch == "X"
+            ki.push(" ")
+        elif ch == "Y" and not "GLNT".tartalmaz(elozo)
+            ki.push(", ")
+        else
+            ki.push(ch)
+        elozo = ch
+    return ki.osszefuz("").kisbetus()
+
+# n betűs csoportok, soronként 10 csoport (ahogy a rádiós leírta).
+pub fn csoportok(s: string, n: int) -> string
+    ki: [string] = []
+    i := 0
+    while i < len(s)
+        if i > 0
+            if i % (10 * n) == 0
+                ki.push("\n")
+            else
+                ki.push(" ")
+        ki.push(s.szelet(i, i + n))
+        i = i + n
+    return ki.osszefuz("")
+
+# Bájtok → betűk (0..15 értékek, bájtonként kettő).
+pub fn bajtokbol(b: [int]) -> [int]
+    ki: [int] = []
+    for x in b
+        ki.push(x / 16)
+        ki.push(x % 16)
+    return ki
+
+# Betűk → bájtok; hiba, ha a betűsor nem ilyen alakú.
+pub fn bajtokka(l: [int]) -> [int]!
+    if len(l) % 2 != 0
+        return hiba("páratlan számú betű")
+    ki: [int] = []
+    i := 0
+    while i < len(l)
+        if l[i] > 15 or l[i + 1] > 15
+            return hiba("A–P-n kívüli betű")
+        ki.push(l[i] * 16 + l[i + 1])
+        i = i + 2
+    return ki

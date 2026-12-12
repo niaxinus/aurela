@@ -1,0 +1,8 @@
+# hiba: 8:20: az ütemezőnek nincs felülete: bpf.betolt(program)
+use bpf
+@bpf("sched_ext/enqueue")
+fn f(k: bpf.Utemezo) -> int
+    k.globalis_sorba()
+    return 0
+fn main()
+    h := bpf.betolt(f, "eth0")

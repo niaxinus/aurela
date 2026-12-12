@@ -1,0 +1,9 @@
+# hiba: 6:25: a(z) 'szur' BPF-programban nem használható: függvényérték (closure) (heapfoglalás)
+use bpf
+
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    g: fn(int) -> int = y => y + 1
+    return bpf.ATENGED
+fn main()
+    x := 1

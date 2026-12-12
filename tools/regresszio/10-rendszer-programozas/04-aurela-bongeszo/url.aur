@@ -1,0 +1,57 @@
+module url
+
+# A címsorba írt szöveg értelmezése: cím vagy keresés.
+
+pub const KEZDOLAP = "https://duckduckgo.com/"
+pub const KERESO = "https://duckduckgo.com/?q="
+
+pub fn ertelmez(beirt: string) -> string
+    s := beirt.levag()
+    if s == ""
+        return KEZDOLAP
+    if van_sema(s)
+        return s
+    if not s.tartalmaz(" ") and cimnek_latszik(s)
+        if s.kezdodik("localhost") or s.kezdodik("127.")
+            return "http://" + s
+        return "https://" + s
+    return KERESO + keres_kodol(s)
+
+fn van_sema(s: string) -> bool
+    if s.tartalmaz("://")
+        return true
+    for el in ["about:", "file:", "data:", "view-source:", "chrome:", "mailto:"]
+        if s.kezdodik(el)
+            return true
+    return false
+
+fn cimnek_latszik(s: string) -> bool
+    if s.kezdodik("localhost")
+        return true
+    i := s.keres(".")
+    # legyen pont, és ne az elején vagy a végén
+    return i > 0 and i < len(s) - 1 and not s.vegzodik(".")
+
+# A keresőkifejezés kódolása a lekérdezésben (a nem ASCII karaktereket a héj kódolja).
+fn keres_kodol(s: string) -> string
+    ki := s.csere("%", "%25").csere("&", "%26").csere("+", "%2B")
+    ki = ki.csere("#", "%23").csere("=", "%3D").csere("?", "%3F")
+    return ki.csere(" ", "+")
+
+# A cím gépneve (kisbetűvel, port nélkül), vagy "" ha nincs (pl. file:, about:).
+pub fn host(cim: string) -> string
+    i := cim.keres("://")
+    if i < 0
+        return ""
+    s := cim.szelet(i + 3, len(cim))
+    for elv in ["/", "?", "#"]
+        j := s.keres(elv)
+        if j >= 0
+            s = s.szelet(0, j)
+    k := s.keres("@")
+    if k >= 0
+        s = s.szelet(k + 1, len(s))
+    p := s.keres(":")
+    if p >= 0
+        s = s.szelet(0, p)
+    return s.kisbetus()

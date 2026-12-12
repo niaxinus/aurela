@@ -1,0 +1,3 @@
+# hiba: 1:1: hiányzik a 'main' függvény
+fn f()
+    return

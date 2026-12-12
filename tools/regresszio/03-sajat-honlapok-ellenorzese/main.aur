@@ -1,0 +1,178 @@
+module main
+use io (print)
+use fajl
+use ido
+use rendszer
+use ellenorzo (Honlap, Beallitas, Eredmeny)
+
+# Honlapfigyelő: ellenőrzi, hogy a megadott honlapok élnek-e és rendben vannak-e.
+# Használat: aurela run main.aur [kapcsolók] [url ...] [-f lista.txt ...]
+
+const ALAP_LISTA = "honlapok.txt"
+const EGYSZERRE = 16        # ennyi honlapot ellenőriz egyszerre
+
+esc := ""          # az ESC karakter színes kimenethez (terminálon); üres: nincs szín
+
+fn sugo()
+    print("Honlapfigyelő – élnek-e, elérhetők-e a honlapok, és nincs-e velük gond.")
+    print("")
+    print("Használat:  honlapfigyelo [kapcsolók] [url ...] [-f lista.txt ...]")
+    print("")
+    print("  -f, --fajl <fájl>     honlapok listája (soronként egy; # megjegyzés)")
+    print("  -t, --ido <mp>        időkorlát honlaponként (alap: 10)")
+    print("  -l, --lassu <ms>      ennél lassabb válasz figyelmeztet (alap: 3000)")
+    print("  -n, --napok <nap>     ennyi napon belül lejáró tanúsítvány figyelmeztet (alap: 14)")
+    print("  -q, --csendes         csak a gondos honlapokat írja ki")
+    print("  -h, --sugo            ez a súgó")
+    print("")
+    print("Ha nincs se url, se -f, a " + ALAP_LISTA + " fájlt olvassa.")
+    print("A lista egy sora:  url [elvárt szöveg]   – az elvárt szövegnek szerepelnie kell a lapon.")
+    print("Kilépési kód: 0 minden rendben (figyelmeztetéssel is), 1 van hibás honlap, 2 hibás használat.")
+
+fn hasznalati_hiba(uzenet: string)
+    print("✖ " + uzenet + "  (súgó: -h)")
+    io.kilep(2)
+
+fn szin(kod: string, s: string) -> string
+    if esc != ""
+        return esc + "[" + kod + "m" + s + esc + "[0m"
+    return s
+
+# Egy lista-sor: url, utána (szóközzel elválasztva) az elvárt szöveg, idézőjelben is lehet.
+fn sorbol(sor: string) -> Honlap
+    s := sor.levag()
+    i := s.keres(" ")
+    j := s.keres("\t")
+    if j >= 0 and (i < 0 or j < i)
+        i = j
+    if i < 0
+        return Honlap(url: ellenorzo.normalizal(s), elvart: "")
+    elvart := s.szelet(i + 1, len(s)).levag()
+    if len(elvart) >= 2 and elvart.kezdodik("\"") and elvart.vegzodik("\"")
+        elvart = elvart.szelet(1, len(elvart) - 1)
+    return Honlap(url: ellenorzo.normalizal(s.szelet(0, i)), elvart: elvart)
+
+async fn listabol(ut: string) -> [Honlap]!
+    tartalom := await fajl.olvas(ut) else e =>
+        return hiba(ut + ": " + e)
+    ki: [Honlap] = []
+    for sor in tartalom.darabol("\n")
+        s := sor.levag()
+        if s == "" or s.kezdodik("#")
+            continue
+        ki.push(sorbol(s))
+    return ki
+
+fn szam_kapcsolo(args: [string], i: int, nev: string) -> int
+    if i + 1 >= len(args)
+        hasznalati_hiba("a(z) " + nev + " kapcsolóhoz érték kell")
+    n := args[i + 1].egesz() else => -1
+    if n < 0
+        hasznalati_hiba("érvénytelen érték a(z) " + nev + " kapcsolónál: " + args[i + 1])
+    return n
+
+fn jel(allapot: int) -> string
+    if allapot == ellenorzo.OK
+        return szin("32", "✔ OK     ")
+    if allapot == ellenorzo.FIGYELEM
+        return szin("33", "⚠ FIGYEL ")
+    return szin("31", "✖ HIBA   ")
+
+fn kiir(e: Eredmeny)
+    reszlet := ""
+    if e.http_kod > 0
+        reszlet = "  [" + string(e.http_kod) + ", " + string(e.ido_ms) + " ms"
+        if e.tanusitvany_nap >= 0
+            reszlet = reszlet + ", tanúsítvány: még " + string(e.tanusitvany_nap) + " nap"
+        reszlet = reszlet + "]"
+    print(jel(e.allapot) + e.honlap.url + szin("2", reszlet))
+    for m in e.megjegyzesek
+        print("           – " + m)
+
+fn main()
+    args := io.argumentumok()
+    b := Beallitas(idokorlat: 10, lassu_ms: 3000, tanusitvany_nap: 14)
+    csendes := false
+    honlapok: [Honlap] = []
+    fajlok: [string] = []
+    i := 0
+    while i < len(args)
+        a := args[i]
+        if a == "-h" or a == "--sugo" or a == "--help"
+            sugo()
+            return
+        elif a == "-f" or a == "--fajl"
+            if i + 1 >= len(args)
+                hasznalati_hiba("a(z) " + a + " kapcsolóhoz fájlnév kell")
+            fajlok.push(args[i + 1])
+            i = i + 1
+        elif a == "-t" or a == "--ido"
+            b.idokorlat = math_max1(szam_kapcsolo(args, i, a))
+            i = i + 1
+        elif a == "-l" or a == "--lassu"
+            b.lassu_ms = szam_kapcsolo(args, i, a)
+            i = i + 1
+        elif a == "-n" or a == "--napok"
+            b.tanusitvany_nap = szam_kapcsolo(args, i, a)
+            i = i + 1
+        elif a == "-q" or a == "--csendes"
+            csendes = true
+        elif a.kezdodik("-")
+            hasznalati_hiba("ismeretlen kapcsoló: " + a)
+        else
+            honlapok.push(sorbol(a))
+        i = i + 1
+
+    if len(honlapok) == 0 and len(fajlok) == 0
+        if not fajl.letezik(ALAP_LISTA)
+            sugo()
+            io.kilep(2)
+        fajlok.push(ALAP_LISTA)
+    for ut in fajlok
+        lista := await listabol(ut) else e =>
+            hasznalati_hiba(e)
+            return
+        for h in lista
+            honlapok.push(h)
+    if len(honlapok) == 0
+        hasznalati_hiba("nincs ellenőrizendő honlap")
+
+    # színes kimenet csak terminálon (az Aurela-stringben nincs \e escape, a printf adja)
+    terminal := await rendszer.futtat("test", ["-t", "1"]) else => 1
+    if terminal == 0
+        esc = await rendszer.kimenet("printf", ["\\033"]) else => ""
+
+    if not csendes
+        print("Ellenőrzés: " + string(len(honlapok)) + " honlap (időkorlát " + string(b.idokorlat) + " mp)…")
+        print("")
+    t0 := ido.most()
+    eredmenyek: [Eredmeny] = []
+    kezd := 0
+    while kezd < len(honlapok)
+        veg := kezd + EGYSZERRE
+        if veg > len(honlapok)
+            veg = len(honlapok)
+        ts := honlapok.szelet(kezd, veg).map(h => ellenorzo.ellenoriz(h, b))
+        for e in await ido.mind(ts)
+            eredmenyek.push(e)
+            if not csendes or e.allapot != ellenorzo.OK
+                kiir(e)
+        kezd = veg
+
+    ok := eredmenyek.filter(e => e.allapot == ellenorzo.OK).len()
+    figy := eredmenyek.filter(e => e.allapot == ellenorzo.FIGYELEM).len()
+    hib := eredmenyek.filter(e => e.allapot == ellenorzo.HIBA).len()
+    if not csendes or figy + hib > 0
+        print("")
+        print("Összesen: " + szin("32", string(ok) + " rendben") + ", "
+              + szin("33", string(figy) + " figyelmeztetés") + ", "
+              + szin("31", string(hib) + " hiba") + "  ("
+              + string((ido.most() - t0) / 100 / 10) + "," + string((ido.most() - t0) / 100 % 10) + " mp)")
+    if hib > 0
+        io.kilep(1)
+    io.kilep(0)
+
+fn math_max1(n: int) -> int
+    if n < 1
+        return 1
+    return n

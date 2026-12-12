@@ -1,0 +1,7 @@
+# hiba: 3:5: a match nem teljes: egy '_' ág kell (a többi atomra)
+fn f(a: atom) -> int
+    match a
+        :ok => return 1
+        :hiba => return 2
+fn main()
+    x := f(:ok)

@@ -1,0 +1,7 @@
+# hiba: 7:23: ez a függvény nem futtatható párhuzamosan: async művelet (async fn, await, feladat)
+use ido
+async fn var(x: int) -> int
+    await ido.var(1)
+    return x
+fn main()
+    ys := [1].par_map(x => var(x))

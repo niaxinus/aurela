@@ -1,0 +1,50 @@
+# GPU: adatpárhuzamos műveletek – a lambdából GPU-kernel készül (OpenCL / SPIR-V).
+# Ha nincs GPU (vagy egy float-os kernelhez nincs 64 bites float), ugyanaz a kód a CPU-szálakon fut.
+module main
+use io (print)
+use gpu
+use math
+
+fn collatz(n: int) -> int
+    lepes := 0
+    x := n
+    while x != 1
+        if x % 2 == 0
+            x = x / 2
+        else
+            x = 3 * x + 1
+        lepes = lepes + 1
+    return lepes
+
+fn nagyobb(a: int, b: int) -> int
+    return math.max(a, b)
+
+async fn main_szamitas(xs: [int]) -> int
+    # a GPU-munka feladat (Task): közben a CPU mást csinálhat
+    lepesek := gpu.map(xs, collatz)
+    negyzetek := gpu.map(xs, x => x * x)
+    osszeg := await gpu.reduce(await negyzetek, 0, (a, b) => a + b)
+    leghosszabb := await gpu.reduce(await lepesek, 0, nagyobb)
+    print("négyzetösszeg: " + string(osszeg))
+    return leghosszabb
+
+fn main()
+    xs: [int] = []
+    for i in 1..100001
+        xs.push(i)
+
+    eltolas := 7
+    ys := await gpu.map(xs, x => x * 3 + eltolas)     # az elkapott érték kernelparaméter lesz
+    print(ys.szelet(0, 5))
+
+    print("leghosszabb Collatz-sorozat: " + string(await main_szamitas(xs)))
+
+    paros := await gpu.map(xs, x => x % 2 == 0)
+    print(await gpu.map(paros.szelet(0, 4), p => not p))
+
+    fs: [float] = []
+    for i in 0..2000
+        fs.push(float(i))
+    gyokok := await gpu.map(fs, x => math.gyok(x))
+    print(gyokok[1600])
+    print(await gpu.reduce(fs, 0.0, (a, b) => a + b))

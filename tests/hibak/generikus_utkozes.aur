@@ -1,0 +1,5 @@
+# hiba: 5:17: a(z) 'T' típusparaméter itt 'string' lenne, de egy korábbi argumentum szerint 'int'
+fn par[T](a: T, b: T) -> T
+    return a
+fn main()
+    x := par(1, "egy")

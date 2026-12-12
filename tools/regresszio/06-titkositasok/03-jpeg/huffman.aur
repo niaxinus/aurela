@@ -1,0 +1,239 @@
+module huffman
+use bit
+use seged
+
+# Bitíró, bitolvasó és kanonikus Huffman-kód – a JPEG entrópiakódolása.
+#
+# Mint a `jpegtran -optimize`: a kódtáblát a tényleges szimbólumgyakoriságokból építi, és csak a
+# kódhosszakat tárolja (kanonikus Huffman). Titkosító csavar: az azonos hosszú kódok sorrendjét
+# nem a szimbólum értéke, hanem egy kulcsból kevert rangsor adja, így ugyanaz a hossztáblázat
+# kulcsonként más bitmintákat jelent.
+
+pub const SZIMBOLUMOK = 512        # (futáshossz 0..15) · 32 + (méret 0..31)
+pub const MAX_HOSSZ = 56
+
+# ── bitíró (modulállapot: így a lista helyben bővül, nem másolódik) ──────────────
+
+iro_bajtok: [int] = []
+iro_acc := 0
+iro_n := 0
+iro_bitek := 0
+
+pub fn iro_kezd()
+    iro_bajtok = []
+    iro_acc = 0
+    iro_n = 0
+    iro_bitek = 0
+
+# v alsó n bitje (n ≤ 56), a legfelsővel kezdve.
+pub fn ir(v: int, n: int)
+    if n > 32
+        ir(bit.jobbra(v, 32), n - 32)
+        ir(bit.es(v, bit.maszk(32)), 32)
+        return
+    iro_acc = bit.vagy(bit.balra(iro_acc, n), bit.es(v, bit.maszk(n)))
+    iro_n = iro_n + n
+    iro_bitek = iro_bitek + n
+    while iro_n >= 8
+        iro_bajtok.push(bit.es(bit.jobbra(iro_acc, iro_n - 8), 0xFF))
+        iro_n = iro_n - 8
+    iro_acc = bit.es(iro_acc, bit.maszk(iro_n))
+
+pub fn iro_bitszam() -> int
+    return iro_bitek
+
+# A folyam lezárása (az utolsó bájt maradékát 1-es bitek töltik ki, mint a JPEG-ben).
+pub fn iro_vege() -> [int]
+    if iro_n > 0
+        ir(bit.maszk(8 - iro_n), 8 - iro_n)
+    ki := iro_bajtok
+    iro_bajtok = []
+    return ki
+
+# ── bitolvasó ────────────────────────────────────────────────────────────────
+
+olv_bajtok: [int] = []
+olv_poz := 0
+olv_vege := 0
+
+pub fn olvaso_kezd(b: [int], bitszam: int)
+    olv_bajtok = b
+    olv_poz = 0
+    olv_vege = bitszam
+
+pub fn olvaso_poz() -> int
+    return olv_poz
+
+pub fn olvas(n: int) -> int!
+    if olv_poz + n > olv_vege
+        return hiba("a bitfolyam váratlanul véget ért")
+    x := 0
+    for i in 0..n
+        b := olv_bajtok[olv_poz / 8]
+        x = bit.vagy(bit.balra(x, 1), bit.es(bit.jobbra(b, 7 - olv_poz % 8), 1))
+        olv_poz = olv_poz + 1
+    return x
+
+# ── kódhosszak a gyakoriságokból ─────────────────────────────────────────────
+
+# gyak[s] → hossz[s] (0: a szimbólum nem fordul elő). Klasszikus Huffman-fa.
+pub fn hosszak(gyak: [int]) -> [int]
+    n := len(gyak)
+    h: [int] = []
+    for i in 0..n
+        h.push(0)
+    suly: [int] = []
+    szulo: [int] = []
+    aktiv: [bool] = []
+    level_csucs: [int] = []         # a szimbólum levelének csúcsindexe
+    for s in 0..n
+        level_csucs.push(-1)
+        if gyak[s] > 0
+            level_csucs[s] = len(suly)
+            suly.push(gyak[s])
+            szulo.push(-1)
+            aktiv.push(true)
+    m := len(suly)
+    if m == 0
+        return h
+    if m == 1
+        for s in 0..n
+            if gyak[s] > 0
+                h[s] = 1
+        return h
+    maradt := m
+    while maradt > 1
+        a := -1
+        b := -1
+        for i in 0..len(suly)
+            if aktiv[i]
+                if a < 0 or suly[i] < suly[a]
+                    b = a
+                    a = i
+                elif b < 0 or suly[i] < suly[b]
+                    b = i
+        uj := len(suly)
+        suly.push(suly[a] + suly[b])
+        szulo.push(-1)
+        aktiv.push(true)
+        szulo[a] = uj
+        szulo[b] = uj
+        aktiv[a] = false
+        aktiv[b] = false
+        maradt = maradt - 1
+    for s in 0..n
+        c := level_csucs[s]
+        if c >= 0
+            d := 0
+            while szulo[c] >= 0
+                c = szulo[c]
+                d = d + 1
+            h[s] = d
+    return h
+
+# ── kanonikus kódok, kulcsos sorrenddel ──────────────────────────────────────
+
+# A használt szimbólumok kódsorrendje: hossz szerint, azon belül a kulcsos rang szerint.
+fn sorrend(h: [int], rang: [int]) -> [int]
+    kulcsok: [int] = []
+    for s, hossz in h
+        if hossz > 0
+            kulcsok.push(hossz * 1024 + rang[s])
+    inv: [int] = []
+    for i in 0..len(rang)
+        inv.push(0)
+    for s, r in rang
+        inv[r] = s
+    ki: [int] = []
+    for k in kulcsok.rendez()
+        ki.push(inv[k % 1024])
+    return ki
+
+# A kódok: kod[s] (h[s] bites).
+pub fn kodok(h: [int], rang: [int]) -> [int]
+    k: [int] = []
+    for i in 0..len(h)
+        k.push(0)
+    kod := 0
+    elozo := 0
+    for s in sorrend(h, rang)
+        kod = bit.balra(kod, h[s] - elozo)
+        elozo = h[s]
+        k[s] = kod
+        kod = kod + 1
+    return k
+
+pub record Dekodolo
+    szimb: [int]           # a szimbólumok kódsorrendben
+    elso_kod: [int]        # [L]: az L hosszú kódok közül az első
+    elso_idx: [int]        # [L]: az első L hosszú kód helye a szimb listában
+    darab: [int]           # [L]: hány L hosszú kód van
+
+pub fn dekodolo(h: [int], rang: [int]) -> Dekodolo
+    sz := sorrend(h, rang)
+    ek: [int] = []
+    ei: [int] = []
+    db: [int] = []
+    for i in 0..MAX_HOSSZ + 1
+        ek.push(0)
+        ei.push(0)
+        db.push(0)
+    for s in sz
+        db[h[s]] = db[h[s]] + 1
+    kod := 0
+    idx := 0
+    for L in 1..MAX_HOSSZ + 1
+        kod = bit.balra(kod, 1)
+        ek[L] = kod
+        ei[L] = idx
+        kod = kod + db[L]
+        idx = idx + db[L]
+    return Dekodolo(szimb: sz, elso_kod: ek, elso_idx: ei, darab: db)
+
+pub fn dekodol(d: Dekodolo) -> int!
+    kod := 0
+    for L in 1..MAX_HOSSZ + 1
+        b := try olvas(1)
+        kod = bit.vagy(bit.balra(kod, 1), b)
+        if d.darab[L] > 0 and kod >= d.elso_kod[L] and kod - d.elso_kod[L] < d.darab[L]
+            return d.szimb[d.elso_idx[L] + kod - d.elso_kod[L]]
+    return hiba("érvénytelen Huffman-kód")
+
+# ── tábla tárolása ───────────────────────────────────────────────────────────
+
+# darab (2 bájt) | [szimbólum (2), hossz (1)] …
+pub fn tabla_bajtok(h: [int]) -> [int]
+    ki: [int] = []
+    db := 0
+    for x in h
+        if x > 0
+            db = db + 1
+    ki = seged.hozzafuz_szam(ki, db, 2)
+    for s, x in h
+        if x > 0
+            ki = seged.hozzafuz_szam(ki, s, 2)
+            ki.push(x)
+    return ki
+
+pub record TablaOlvasas
+    hosszak: [int]
+    kovetkezo: int         # a tábla utáni első bájt helye
+
+pub fn tabla_olvas(b: [int], poz: int) -> TablaOlvasas!
+    h: [int] = []
+    for i in 0..SZIMBOLUMOK
+        h.push(0)
+    if poz + 2 > len(b)
+        return hiba("csonka Huffman-tábla")
+    db := seged.szam(b, poz, 2)
+    p := poz + 2
+    if p + 3 * db > len(b)
+        return hiba("csonka Huffman-tábla")
+    for i in 0..db
+        s := seged.szam(b, p, 2)
+        x := b[p + 2]
+        if s >= SZIMBOLUMOK or x < 1 or x > MAX_HOSSZ
+            return hiba("hibás Huffman-tábla")
+        h[s] = x
+        p = p + 3
+    return TablaOlvasas(hosszak: h, kovetkezo: p)

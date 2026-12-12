@@ -1,0 +1,148 @@
+module konzol
+use io (print)
+use ido
+use math
+use rendszer
+
+# Közös konzolos segédek: színek, képernyőtörlés, bekérés, formázás.
+
+esc := ""           # az ESC karakter (csak terminálon); üres: nincs szín
+ures_sorok := 0     # egymás utáni, azonnal visszatérő üres sorok (a bemenet végének jele)
+
+# Terminálon bekapcsolja a színeket (az Aurela-stringben nincs \e, a printf adja).
+pub async fn elokeszit()
+    terminal := await rendszer.futtat("test", ["-t", "1"]) else => 1
+    if terminal == 0
+        esc = await rendszer.kimenet("printf", ["\\033"]) else => ""
+
+pub fn szin(kod: string, s: string) -> string
+    if esc != ""
+        return esc + "[" + kod + "m" + s + esc + "[0m"
+    return s
+
+pub fn halvany(s: string) -> string
+    return szin("2", s)
+
+pub fn felkover(s: string) -> string
+    return szin("1", s)
+
+pub fn kek(s: string) -> string
+    return szin("1;36", s)
+
+pub fn zold(s: string) -> string
+    return szin("1;32", s)
+
+pub fn piros(s: string) -> string
+    return szin("1;31", s)
+
+pub fn sarga(s: string) -> string
+    return szin("1;33", s)
+
+pub fn lila(s: string) -> string
+    return szin("1;35", s)
+
+pub fn torol()
+    if esc != ""
+        print(esc + "[2J" + esc + "[H")
+    else
+        print("")
+
+pub fn cim(s: string)
+    print(lila("══ " + s + " " + "═".ismetel(math.max(3, 66 - len(s)))))
+    print("")
+
+# Egy sor bekérése. A kérdés a sor elején marad (printf, sortörés nélkül).
+# A bemenet végén (Ctrl+D) elköszön és kilép.
+pub async fn beker(kerdes: string) -> string
+    kod := await rendszer.futtat("printf", ["%s", kerdes]) else => -1
+    if kod != 0
+        print(kerdes)
+    t0 := ido.most()
+    s := await io.sor()
+    if s == "" and ido.most() - t0 < 20
+        ures_sorok = ures_sorok + 1
+        if ures_sorok >= 3
+            print("")
+            print("(a bemenet véget ért – ¡hasta luego!)")
+            io.kilep(0)
+    else
+        ures_sorok = 0
+    return s.csere("\n", "").levag()
+
+pub async fn enter(szoveg: string) -> string
+    return await beker(halvany(szoveg))
+
+# Igen/nem kérdés; az alapérték Enterre érvényes.
+pub async fn igen(kerdes: string, alap: bool) -> bool
+    jel := " (i/N) "
+    if alap
+        jel = " (I/n) "
+    v := await beker(kerdes + jel)
+    v = v.kisbetus()
+    if v == ""
+        return alap
+    return v == "i" or v == "igen" or v == "j" or v == "jes" or v == "y"
+
+# Számbekérés 0..max között; érvénytelen bemenetre -1.
+pub async fn valaszt(kerdes: string, max: int) -> int
+    v := await beker(kerdes)
+    n := v.egesz() else => -1
+    if n < 0 or n > max
+        return -1
+    return n
+
+# x tizedestörtként n jeggyel, magyar tizedesvesszővel.
+pub fn tizedes(x: float, n: int) -> string
+    szorzo := 1
+    for i in 0..n
+        szorzo = szorzo * 10
+    k := int(math.kerekit(math.abs(x) * float(szorzo)))
+    ki := string(k / szorzo)
+    if n > 0
+        tort := string(k % szorzo)
+        while len(tort) < n
+            tort = "0" + tort
+        ki = ki + "," + tort
+    if x < 0.0 and k != 0
+        ki = "-" + ki
+    return ki
+
+pub fn szazalek(resz: int, egesz: int) -> string
+    if egesz == 0
+        return "0%"
+    return string(int(math.kerekit(100.0 * float(resz) / float(egesz)))) + "%"
+
+# Vízszintes sáv: az arány (0..1) szerint kitöltve, szel karakter szélesen.
+pub fn sav(arany: float, szel: int) -> string
+    a := arany
+    if a < 0.0
+        a = 0.0
+    if a > 1.0
+        a = 1.0
+    tele := int(math.kerekit(a * float(szel)))
+    return zold("█".ismetel(tele)) + halvany("░".ismetel(szel - tele))
+
+pub fn jobbra(s: string, szel: int) -> string
+    ki := s
+    while len(ki) < szel
+        ki = " " + ki
+    return ki
+
+pub fn balra(s: string, szel: int) -> string
+    ki := s
+    while len(ki) < szel
+        ki = ki + " "
+    return ki
+
+# Középre igazított, kerettel ellátott kártya.
+pub fn kartya(sorok: [string], szel: int)
+    print("    ╭" + "─".ismetel(szel) + "╮")
+    for s in sorok
+        bal := (szel - len(s)) / 2
+        if bal < 0
+            bal = 0
+        jobb := szel - len(s) - bal
+        if jobb < 0
+            jobb = 0
+        print("    │" + " ".ismetel(bal) + kek(s) + " ".ismetel(jobb) + "│")
+    print("    ╰" + "─".ismetel(szel) + "╯")

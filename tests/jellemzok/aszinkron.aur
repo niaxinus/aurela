@@ -1,0 +1,60 @@
+# Aszinkron végrehajtás: feladatok, await, időzítők, fájlok.
+use ido
+use fajl
+
+szamlalo := 0
+
+fn novel()
+    szamlalo = szamlalo + 1
+
+async fn kesleltet(ertek: int, ms: int) -> int
+    await ido.var(ms)
+    return ertek
+
+async fn novelo(db: int)
+    for i in 0..db
+        novel()
+
+async fn olvas(ut: string) -> string!
+    return try await fajl.olvas(ut)
+
+test "await visszaadja az eredményt"
+    t := kesleltet(7, 1)
+    assert await t == 7
+
+test "a feladatok egyszerre futnak"
+    kezdet := ido.most()
+    a := kesleltet(1, 60)
+    b := kesleltet(2, 60)
+    c := kesleltet(3, 60)
+    osszeg := await a
+    osszeg = osszeg + await b
+    osszeg = osszeg + await c
+    assert osszeg == 6
+    assert ido.most() - kezdet < 150
+
+test "ido.mind sorrendben adja az eredményeket"
+    ts := [30, 1, 15].map(ms => kesleltet(ms, ms))
+    assert await ido.mind(ts) == [30, 1, 15]
+
+test "a modulváltozó módosítása atomi"
+    szamlalo = 0
+    a := novelo(20000)
+    b := novelo(20000)
+    c := novelo(20000)
+    await a
+    await b
+    await c
+    assert szamlalo == 60000
+
+test "fájl írása és olvasása"
+    ut := "/tmp/aurela-jellemzoteszt-" + string(ido.most()) + ".txt"
+    try await fajl.ir(ut, "árvíztűrő\n")
+    assert fajl.letezik(ut)
+    assert (try await fajl.olvas(ut)) == "árvíztűrő\n"
+    try await fajl.ir_bajtok(ut, [65, 66, 0, 255])
+    assert (try await fajl.olvas_bajtok(ut)) == [65, 66, 0, 255]
+
+test "hiányzó fájl hibát ad"
+    s := await olvas("/nincs/ilyen/fájl") else e => "hiba"
+    assert s == "hiba"

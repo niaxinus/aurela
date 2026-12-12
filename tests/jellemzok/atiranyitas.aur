@@ -1,0 +1,102 @@
+# Átirányítás (3.1): `kif > "f"`, `kif >> "f"`, `kif < "f"`, `kif 2> "f"`, `kif 2>> "f"` – mint a
+# bash-ban, az utasítás idejére. Kifejezésen belül a `<` és a `>` összehasonlítás marad.
+use io
+use fajl
+use rendszer
+
+fn ut(nev: string) -> string
+    return "/tmp/aurela-atiranyitas-" + string(rendszer.pid()) + "-" + nev
+
+fn ket_sor()
+    io.print("első")
+    io.print("második")
+
+async fn visszhang()
+    s := await io.sor()
+    while s != ""
+        io.print("> " + s)
+        s = await io.sor()
+
+fn hibas() -> int!
+    io.print("a fájlba")
+    return hiba("baj")
+
+fn korai(f: string) -> !
+    try hibas() > f
+    io.print("ide nem jut")
+
+fn elszall()
+    io.print("a fájlba")
+    xs := [1]
+    io.print(xs[3])
+
+async fn vedett_munka(f: string)
+    elszall() > f
+
+test "> felülír, >> hozzáfűz, a cél kifejezés"
+    f := ut("ki")
+    io.print("régi") > f
+    io.print("új") > f
+    ket_sor() >> ut("k" + "i")
+    assert (try await fajl.olvas(f)) == "új\nelső\nmásodik\n"
+    try fajl.torol(f)
+
+test "< a bemenet, egyszerre a kimenettel"
+    be := ut("be")
+    ki := ut("ki2")
+    try await fajl.ir(be, "alma\nkörte\n")
+    await visszhang() < be > ki
+    assert (try await fajl.olvas(ki)) == "> alma\n> körte\n"
+    try fajl.torol(be)
+    try fajl.torol(ki)
+
+test "2> és 2>> a hibakimenet"
+    f := ut("hiba")
+    io.hibat_ir("egy") 2> f
+    io.hibat_ir("kettő") 2>> f
+    io.print("ez nem oda megy (a terminálra)") 2>> f
+    assert (try await fajl.olvas(f)) == "egy\nkettő\n"
+    try fajl.torol(f)
+
+test "a külső program is örökli"
+    f := ut("kulso")
+    try await rendszer.futtat("sh", ["-c", "echo kulso; echo hiba >&2"]) > f 2>> f
+    assert (try await fajl.olvas(f)) == "kulso\nhiba\n"
+    try fajl.torol(f)
+
+test "try-os kilépés után visszaáll"
+    f := ut("korai")
+    korai(f) else e => assert_seged(e)
+    io.print("kint") >> ut("kint")
+    assert (try await fajl.olvas(f)) == "a fájlba\n"
+    assert (try await fajl.olvas(ut("kint"))) == "kint\n"
+    try fajl.torol(f)
+    try fajl.torol(ut("kint"))
+
+test "védett feladat futásidejű hibája után visszaáll"
+    f := ut("vedett")
+    g := ut("utana")
+    await rendszer.vedett(vedett_munka(f)) else e => uzenet_ment(e)
+    io.print("utána") > g
+    assert (try await fajl.olvas(f)) == "a fájlba\n"
+    assert (try await fajl.olvas(g)) == "utána\n"
+    try fajl.torol(f)
+    try fajl.torol(g)
+
+test "kifejezésben összehasonlítás marad"
+    a := 3
+    b := 2
+    x := a > b
+    y := a < b
+    assert x and not y
+    if a > b
+        assert true
+    else
+        assert false
+
+fn assert_seged(e: string)
+    if e != "baj"
+        io.hibat_ir("váratlan hiba: " + e)
+
+fn uzenet_ment(e: string)
+    io.hibat_ir("elkapva: " + e)

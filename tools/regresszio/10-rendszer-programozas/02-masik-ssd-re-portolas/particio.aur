@@ -1,0 +1,39 @@
+module particio
+use fajl
+use futtato
+use naplo
+use lemez (Lemez, particio_ut, ESP_MIB)
+
+# A cél lemez törlése, új GPT partíciós tábla, formázás.
+#   p1: ESP_MIB MiB EFI System (vfat)  → az új /boot
+#   p2: a maradék, Linux filesystem (btrfs) → az alkötetek
+
+const SFDISK_FAJL = "/run/ssd_koltozes.sfdisk"
+
+fn sfdisk_szkript() -> string
+    return ("label: gpt\n" +
+        "size=" + string(ESP_MIB) + "MiB, type=U, name=\"EFI\"\n" +
+        "type=L, name=\"cachyos\"\n")
+
+pub async fn torol_es_particional(cel: Lemez) -> !
+    # a régi aláírások (BitLocker, NTFS, ext4, vfat) törlése, hogy semmi ne ismerje fel őket
+    for p in cel.particiok
+        try await futtato.fut("wipefs", ["-a", "-f", "/dev/" + p.nev])
+    try await futtato.fut("wipefs", ["-a", "-f", cel.ut])
+    await naplo.info("új partíciós tábla:")
+    for sor in sfdisk_szkript().darabol("\n")
+        if sor != ""
+            naplo.ki("      " + sor)
+    if futtato.eles_mod()
+        try await fajl.ir(SFDISK_FAJL, sfdisk_szkript())
+    try await futtato.fut("sh", ["-c", "sfdisk --wipe always --wipe-partitions always \"$1\" < \"$2\"",
+        "sh", cel.ut, SFDISK_FAJL])
+    try await futtato.fut("partprobe", [cel.ut])
+    try await futtato.fut("udevadm", ["settle"])
+    if futtato.eles_mod() and not fajl.letezik(particio_ut(cel.ut, 2))
+        return hiba("a kernel nem látja az új partíciókat (" + particio_ut(cel.ut, 2) + ")")
+
+pub async fn formaz(cel_ut: string) -> !
+    try await futtato.fut("mkfs.fat", ["-F", "32", "-n", "CACHYBOOT", particio_ut(cel_ut, 1)])
+    try await futtato.fut("mkfs.btrfs", ["-f", "-L", "cachyos", particio_ut(cel_ut, 2)])
+    try await futtato.fut("udevadm", ["settle"])

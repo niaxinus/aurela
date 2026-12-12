@@ -1,0 +1,192 @@
+module blokkfej
+use bit
+use sha256
+use seged
+
+# Bitcoin-blokkfej: sorosítás, célérték (nBits), merkle-gyökér, coinbase-tranzakció.
+#
+# Bájtsorrend: a hash-eket a "belső" sorrendben tároljuk (ahogy az SHA kiadja és ahogy a
+# fejben szerepelnek); a szokásos kijelzés (0000…-val kezdődő) ennek a megfordítása.
+
+pub record Blokkfej
+    verzio: int
+    elozo: [int]       # 32 bájt, belső sorrend
+    merkle: [int]      # 32 bájt, belső sorrend
+    ido: int           # Unix-idő
+    bits: int          # a célérték tömörített alakja
+    nonce: int         # 32 bites
+
+# A 80 bájtos fej (minden szám little-endian).
+pub fn sorosit(f: Blokkfej) -> [int]
+    b: [int] = []
+    b = seged.le(b, f.verzio, 4)
+    b = seged.osszefuz(b, f.elozo)
+    b = seged.osszefuz(b, f.merkle)
+    b = seged.le(b, f.ido, 4)
+    b = seged.le(b, f.bits, 4)
+    b = seged.le(b, f.nonce, 4)
+    return b
+
+# A blokk hash-e (belső sorrend).
+pub fn hash(f: Blokkfej) -> [int]
+    return sha256.dupla(sorosit(f))
+
+# A blokk hash-e a szokásos kijelzési alakban.
+pub fn hash_hexa(f: Blokkfej) -> string
+    return seged.hexa_forditva(hash(f))
+
+# ── célérték ────────────────────────────────────────────────────────────────
+
+# nBits -> 32 bájtos big-endian célérték: mantissza × 256^(kitevő − 3).
+pub fn nbits_cel(bits: int) -> [int]
+    kitevo := bit.jobbra(bits, 24)
+    mant := bit.es(bits, 0x7FFFFF)
+    cel: [int] = []
+    for i in 0..32
+        cel.push(0)
+    for k in 0..3
+        # a mantissza k-adik bájtja (felülről) a 32 − kitevő + k pozícióra kerül
+        poz := 32 - kitevo + k
+        if poz >= 0 and poz < 32
+            cel[poz] = bit.es(bit.jobbra(mant, 8 * (2 - k)), 0xFF)
+    return cel
+
+# 32 bájtos big-endian célérték -> nBits (tömörített alak).
+pub fn cel_nbits(cel: [int]) -> int
+    i := 0
+    while i < 32 and cel[i] == 0
+        i = i + 1
+    if i == 32
+        return 0
+    meret := 32 - i
+    mant := 0
+    for k in 0..3
+        v := 0
+        if i + k < 32
+            v = cel[i + k]
+        mant = mant * 256 + v
+    if bit.es(mant, 0x800000) != 0      # az előjelbit nem lehet 1
+        mant = bit.jobbra(mant, 8)
+        meret = meret + 1
+    return bit.vagy(bit.balra(meret, 24), mant)
+
+# Demó-célérték: legalább b vezető nullabit a hash-ben (2^(256−b) − 1).
+pub fn cel_bitekbol(b: int) -> [int]
+    cel: [int] = []
+    for i in 0..32
+        bitpoz := i * 8            # a bájt legfelső bitjének sorszáma felülről
+        if bitpoz + 8 <= b
+            cel.push(0)
+        elif bitpoz >= b
+            cel.push(0xFF)
+        else
+            cel.push(bit.maszk(8 - (b - bitpoz)))
+    return cel
+
+# A hash (belső sorrend) számértéke legfeljebb a célérték?
+pub fn megfelel(h: [int], cel: [int]) -> bool
+    for i in 0..32
+        x := h[31 - i]
+        if x < cel[i]
+            return true
+        if x > cel[i]
+            return false
+    return true
+
+# A célérték felső 64 bitje 1-gyel jobbra tolva: a GPU-szűrő határa (mag.jelolt).
+pub fn szuro_hatar(cel: [int]) -> int
+    x := 0
+    for i in 0..8
+        x = bit.vagy(bit.balra(x, 8), cel[i])
+    return bit.jobbra(x, 1)
+
+# Vezető nullabitek száma (a kijelzett hash elejéről).
+pub fn nullabitek(h: [int]) -> int
+    n := 0
+    for i in 0..32
+        x := h[31 - i]
+        if x == 0
+            n = n + 8
+        else
+            k := 7
+            while k >= 0 and not bit.van(x, k)
+                n = n + 1
+                k = k - 1
+            return n
+    return n
+
+# A célérték lebegőpontos értéke.
+fn ertek(cel: [int]) -> float
+    v := 0.0
+    for x in cel
+        v = v * 256.0 + float(x)
+    return v
+
+# Nehézség: az 1-es nehézség célértéke (0x1d00ffff) osztva ezzel a célértékkel.
+pub fn nehezseg(cel: [int]) -> float
+    return ertek(nbits_cel(0x1d00ffff)) / ertek(cel)
+
+# Várható próbálkozások száma egy megfelelő hash-ig: 2^256 / (cél + 1).
+pub fn vart_probak(cel: [int]) -> float
+    ketto256 := 1.0
+    for i in 0..256
+        ketto256 = ketto256 * 2.0
+    return ketto256 / (ertek(cel) + 1.0)
+
+# ── tranzakciók, merkle-fa ──────────────────────────────────────────────────
+
+# Merkle-gyökér a tranzakció-azonosítókból (belső sorrend); páratlan szintnél az utolsó duplázódik.
+pub fn merkle_gyoker(txidk: [[int]]) -> [int]
+    szint := txidk
+    while len(szint) > 1
+        if len(szint) % 2 == 1
+            szint.push(szint[len(szint) - 1])
+        kov: [[int]] = []
+        for i in 0..len(szint) / 2
+            kov.push(sha256.dupla(seged.osszefuz(szint[2 * i], szint[2 * i + 1])))
+        szint = kov
+    return szint[0]
+
+# Adat a scriptbe (közvetlen push, legfeljebb 75 bájt).
+fn push(script: [int], adat: [int]) -> [int]
+    ki := script
+    ki.push(len(adat))
+    return seged.osszefuz(ki, adat)
+
+# BIP34: a blokkmagasság minimális little-endian alakja a coinbase script elején.
+pub fn magassag_bajtok(m: int) -> [int]
+    ki: [int] = []
+    x := m
+    while x > 0
+        ki.push(bit.es(x, 0xFF))
+        x = bit.jobbra(x, 8)
+    if len(ki) > 0 and bit.es(ki[len(ki) - 1], 0x80) != 0
+        ki.push(0)
+    return ki
+
+# Egyszerűsített (SegWit nélküli) coinbase-tranzakció egy kimenettel.
+# pk_script: a kifizetési cím scriptje. Éles bányászathoz lásd todo.html (witness commitment stb.).
+pub fn coinbase_tx(magassag: int, uzenet: string, extranonce: int, jutalom_sat: int, pk_script: [int]) -> [int]
+    script: [int] = []
+    script = push(script, magassag_bajtok(magassag))
+    script = push(script, seged.le([], extranonce, 4))
+    script = push(script, seged.ascii_bajtok(uzenet))
+    tx: [int] = []
+    tx = seged.le(tx, 1, 4)                       # verzió
+    tx.push(1)                                    # bemenetek száma
+    for i in 0..32
+        tx.push(0)                                # előző tx: nincs (coinbase)
+    tx = seged.le(tx, 0xFFFFFFFF, 4)              # előző kimenet indexe
+    tx.push(len(script))
+    tx = seged.osszefuz(tx, script)
+    tx = seged.le(tx, 0xFFFFFFFF, 4)              # sorszám
+    tx.push(1)                                    # kimenetek száma
+    tx = seged.le(tx, jutalom_sat, 8)
+    tx.push(len(pk_script))
+    tx = seged.osszefuz(tx, pk_script)
+    tx = seged.le(tx, 0, 4)                       # locktime
+    return tx
+
+# A tranzakció azonosítója (belső sorrend).
+pub fn txid(tx: [int]) -> [int]
+    return sha256.dupla(tx)

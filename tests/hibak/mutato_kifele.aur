@@ -1,0 +1,7 @@
+# hiba: 4:5: nyers mutató nem lehet a nyilvános felület része: a 'pub' függvény és rekord kifelé biztonságos típusokat adjon (bajtok, string, számok)
+unsafe module main
+use memoria
+pub fn f() -> mutato
+    return memoria.null()
+fn main()
+    return

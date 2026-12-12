@@ -1,0 +1,3 @@
+# hiba: 3:5: az 'assert' csak tesztblokkban (test "név") használható
+fn main()
+    assert 1 == 1

@@ -1,0 +1,5 @@
+# hiba: 5:28: az átirányítás után sorvége vagy újabb átirányítás (>, >>, <, 2>) jöhet
+use io
+
+fn main()
+    io.print(1) > "ki.txt" "masik"

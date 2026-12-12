@@ -1,0 +1,25 @@
+# Modulok: import, álnév, kiválasztott nevek, rejtett állapot.
+use seged.geo (Pont, belso_dupla)
+use seged.masik as m
+use math (PI)
+
+test "minősített és előtag nélküli nevek"
+    p := geo.Pont(x: 3.0, y: 4.0)
+    assert geo.hossz2(p) == 25.0
+    q := Pont(x: 1.0, y: 0.0)
+    assert q.hossz2() == 1.0
+    assert m.negyzet(5) == 25
+    assert belso_dupla() == 14
+    assert geo.ORIGO_X == 0.0
+
+test "pont-szintaxis a típus moduljából"
+    p := Pont(x: 0.0, y: 2.0)
+    assert p.hossz2() == 4.0
+
+test "a modul állapota a függvényein át érhető el"
+    elotte := geo.hivasok_szama()
+    geo.hossz2(Pont(x: 0.0, y: 0.0))
+    assert geo.hivasok_szama() == elotte + 1
+
+test "beépített modul konstansa"
+    assert PI > 3.14 and PI < 3.15

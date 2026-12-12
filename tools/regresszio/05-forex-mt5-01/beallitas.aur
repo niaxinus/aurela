@@ -1,0 +1,142 @@
+module beallitas
+
+# A robot paraméterei. Az árakkal kapcsolatos értékek pontban (a szimbólum `point`-jában)
+# értendők; az idők ezredmásodpercben, a tickek idejében mérve (nem a gép órája szerint).
+
+pub record Beallitas
+    port: int                # az EA (DLL) portja – csak az indit.sh használja, itt tájékoztató
+    cimke_pont: float        # L: a címke távolsága (előbb +L vagy -L?)
+    horizont_ms: int         # ennyi idő alatt kell elérni ±L-t, különben a minta elvész
+    mintavetel_ms: int       # ilyen sűrűn készül minta és jóslat
+    rejtett: int             # a rejtett réteg neuronjainak száma
+    tanulasi_rata: float
+    l2: float                # L2-regularizáció
+    min_tanult: int          # ennyi tanult minta előtt nem kereskedik
+    virt_ablak: int          # a kapu az utolsó ennyi virtuális (papír)kötésből számol
+    min_virt: int            # ennyi lezárt virtuális kötés előtt nem kereskedik élesben
+    min_virt_atlag: float    # a virtuális kötések átlaga (pont) legalább ennyi legyen
+    min_elony_pont: float    # a spread levonása utáni minimális várható nyereség (pont)
+    kilepesi_kuszob: float   # vételt zár, ha p < ez; eladást, ha p > 1 - ez
+    max_spread_pont: float
+    lot: float
+    sl_pont: int             # 0: = L
+    tp_pont: int             # 0: = L
+    varakozas_ms: int        # ennyi idő két belépés között
+    max_tartas_ms: int       # ennyi idő után a pozíciót zárja (0: nincs korlát)
+    modell_mappa: string
+    mentes_ms: int           # ilyen gyakran menti a modellt
+
+pub const ALAP = Beallitas(
+    port: 5555, cimke_pont: 25.0, horizont_ms: 90000, mintavetel_ms: 250, rejtett: 12,
+    tanulasi_rata: 0.02, l2: 0.0005, min_tanult: 300, virt_ablak: 40,
+    min_virt: 20, min_virt_atlag: 0.5, min_elony_pont: 3.0, kilepesi_kuszob: 0.45,
+    max_spread_pont: 20.0, lot: 0.01, sl_pont: 0, tp_pont: 0, varakozas_ms: 10000,
+    max_tartas_ms: 120000, modell_mappa: "modellek", mentes_ms: 300000)
+
+pub const SUGO: [string] = [
+    "tickrobot – online tanuló tickscalper MI (Aurela); az indit.sh köti össze az MT5 EA-val",
+    "",
+    "Kapcsolók (zárójelben az alapérték):",
+    "  --cimke <pont>        a címke távolsága, L (25)",
+    "  --horizont <ms>       ennyi idő alatt kell elérni ±L-t (90000)",
+    "  --mintavetel <ms>     minta- és jóslatkészítés gyakorisága (250)",
+    "  --rejtett <db>        rejtett neuronok (12)",
+    "  --rata <x>            tanulási ráta (0.02)",
+    "  --l2 <x>              L2-regularizáció (0.0005)",
+    "  --min-tanult <db>     ennyi tanult minta előtt nem kereskedik (300)",
+    "  --virt-ablak <db>     a kapu ennyi virtuális kötésből számol (40)",
+    "  --min-virt <db>       ennyi virtuális kötés előtt nem kereskedik élesben (20)",
+    "  --min-virt-atlag <p>  a virtuális kötések minimális átlaga, pont (0.5)",
+    "  --elony <pont>        minimális várható nyereség a spread után (3)",
+    "  --kilepes <x>         zárás, ha a modell ennyire megfordul (0.45)",
+    "  --max-spread <pont>   (20)",
+    "  --lot <x>             (0.01)",
+    "  --sl <pont>, --tp <pont>   0: = L (0)",
+    "  --varakozas <ms>      két belépés között (10000)",
+    "  --max-tartas <ms>     0: nincs korlát (120000)",
+    "  --mappa <út>          a modellfájlok helye (modellek)",
+    "  --port <szám>         tájékoztató, a kapcsolatot az indit.sh építi (5555)",
+    "  -h, --sugo"
+]
+
+fn egesz(kulcs: string, s: string) -> int!
+    n := s.egesz() else =>
+        return hiba("a --" + kulcs + " értéke egész szám legyen: " + s)
+    return n
+
+fn tort(kulcs: string, s: string) -> float!
+    x := s.tort() else =>
+        return hiba("a --" + kulcs + " értéke szám legyen: " + s)
+    return x
+
+pub fn parancssorbol(args: [string]) -> Beallitas!
+    b := ALAP
+    i := 0
+    while i < len(args)
+        a := args[i]
+        if a == "-h" or a == "--sugo"
+            return hiba("sugo")
+        if not a.kezdodik("--") or i + 1 >= len(args)
+            return hiba("ismeretlen vagy hiányos kapcsoló: " + a)
+        k := a.szelet(2, len(a))
+        v := args[i + 1]
+        if k == "cimke"
+            b.cimke_pont = try tort(k, v)
+        elif k == "horizont"
+            b.horizont_ms = try egesz(k, v)
+        elif k == "mintavetel"
+            b.mintavetel_ms = try egesz(k, v)
+        elif k == "rejtett"
+            b.rejtett = try egesz(k, v)
+        elif k == "rata"
+            b.tanulasi_rata = try tort(k, v)
+        elif k == "l2"
+            b.l2 = try tort(k, v)
+        elif k == "min-tanult"
+            b.min_tanult = try egesz(k, v)
+        elif k == "virt-ablak"
+            b.virt_ablak = try egesz(k, v)
+        elif k == "min-virt"
+            b.min_virt = try egesz(k, v)
+        elif k == "min-virt-atlag"
+            b.min_virt_atlag = try tort(k, v)
+        elif k == "elony"
+            b.min_elony_pont = try tort(k, v)
+        elif k == "kilepes"
+            b.kilepesi_kuszob = try tort(k, v)
+        elif k == "max-spread"
+            b.max_spread_pont = try tort(k, v)
+        elif k == "lot"
+            b.lot = try tort(k, v)
+        elif k == "sl"
+            b.sl_pont = try egesz(k, v)
+        elif k == "tp"
+            b.tp_pont = try egesz(k, v)
+        elif k == "varakozas"
+            b.varakozas_ms = try egesz(k, v)
+        elif k == "max-tartas"
+            b.max_tartas_ms = try egesz(k, v)
+        elif k == "mappa"
+            b.modell_mappa = v
+        elif k == "port"
+            b.port = try egesz(k, v)
+        else
+            return hiba("ismeretlen kapcsoló: " + a)
+        i = i + 2
+    if b.cimke_pont <= 0.0 or b.horizont_ms <= 0 or b.mintavetel_ms <= 0 or b.rejtett < 1
+        return hiba("a --cimke, --horizont, --mintavetel és --rejtett pozitív legyen")
+    if b.lot <= 0.0
+        return hiba("a --lot pozitív legyen")
+    if b.virt_ablak < 5 or b.min_virt > b.virt_ablak
+        return hiba("a --virt-ablak legalább 5, és nem kisebb a --min-virt-nél")
+    return b
+
+pub fn sl(b: Beallitas) -> int
+    if b.sl_pont > 0
+        return b.sl_pont
+    return int(b.cimke_pont + 0.5)
+
+pub fn tp(b: Beallitas) -> int
+    if b.tp_pont > 0
+        return b.tp_pont
+    return int(b.cimke_pont + 0.5)

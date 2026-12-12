@@ -1,0 +1,137 @@
+module amoba
+use io (print)
+use math
+use konzol
+
+# 3×3-as amőba a gép ellen. A gép minimax kereséssel, alfa-béta vágással
+# a teljes játékfát végignézi, ezért tökéletesen játszik: legyőzni nem lehet.
+
+const SOROK: [int] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 3, 6, 1, 4, 7, 2, 5, 8, 0, 4, 8, 2, 4, 6]
+const EMBER = "X"
+const GEP = "O"
+const URES = " "
+
+record Ertek
+    pont: int           # +: a gép nyer, −: az ember nyer, 0: döntetlen
+    lepes: int          # a legjobb lépés mezője (0..8), -1 ha nincs
+    allasok: int        # hány állást vizsgált meg
+
+fn nyertes(t: [string]) -> string
+    for k in 0..8
+        a := t[SOROK[k * 3]]
+        if a != URES and a == t[SOROK[k * 3 + 1]] and a == t[SOROK[k * 3 + 2]]
+            return a
+    return ""
+
+fn tele(t: [string]) -> bool
+    return not t.tartalmaz(URES)
+
+# Minimax alfa-béta vágással. A gyorsabb győzelem és a későbbi vereség többet ér (mélység).
+fn minimax(t: [string], gep_lep: bool, melyseg: int, alfa: int, beta: int) -> Ertek
+    ny := nyertes(t)
+    if ny == GEP
+        return Ertek(pont: 10 - melyseg, lepes: -1, allasok: 1)
+    if ny == EMBER
+        return Ertek(pont: melyseg - 10, lepes: -1, allasok: 1)
+    if tele(t)
+        return Ertek(pont: 0, lepes: -1, allasok: 1)
+    a := alfa
+    b := beta
+    legjobb := Ertek(pont: 1000, lepes: -1, allasok: 1)
+    if gep_lep
+        legjobb.pont = -1000
+    for i in 0..9
+        if t[i] != URES
+            continue
+        uj := t
+        if gep_lep
+            uj[i] = GEP
+        else
+            uj[i] = EMBER
+        e := minimax(uj, not gep_lep, melyseg + 1, a, b)
+        legjobb.allasok = legjobb.allasok + e.allasok
+        if gep_lep and e.pont > legjobb.pont
+            legjobb.pont = e.pont
+            legjobb.lepes = i
+        if not gep_lep and e.pont < legjobb.pont
+            legjobb.pont = e.pont
+            legjobb.lepes = i
+        if gep_lep
+            a = math.max(a, legjobb.pont)
+        else
+            b = math.min(b, legjobb.pont)
+        if a >= b
+            break               # vágás: ez az ág már nem változtathat a döntésen
+    return legjobb
+
+fn mezo(t: [string], i: int) -> string
+    if t[i] == EMBER
+        return konzol.szin("1;34", "X")
+    if t[i] == GEP
+        return konzol.szin("1;31", "O")
+    return konzol.halvany(string(i + 1))
+
+fn rajzol(t: [string])
+    print("")
+    for s in 0..3
+        print("        " + mezo(t, s * 3) + " │ " + mezo(t, s * 3 + 1) + " │ " + mezo(t, s * 3 + 2))
+        if s < 2
+            print("       ───┼───┼───")
+    print("")
+
+fn velemeny(pont: int) -> string
+    if pont > 0
+        return konzol.szin("31", "szerintem nyerni fogok")
+    if pont < 0
+        return konzol.szin("32", "ha jól játszol, nyersz (de ez nem fog előfordulni…)")
+    return "tökéletes játékkal döntetlen lesz"
+
+async fn ember_lep(t: [string]) -> int
+    while true
+        be := await konzol.beker("  Hová lépsz? (1–9, Enter: feladás) ")
+        if be == ""
+            return -1
+        n := be.egesz() else => 0
+        if n < 1 or n > 9
+            print("  1 és 9 közötti számot kérek.")
+        elif t[n - 1] != URES
+            print("  Az a mező már foglalt.")
+        else
+            return n - 1
+
+pub async fn bemutato()
+    konzol.cim("Amőba a gép ellen (minimax keresés)")
+    print("  A gép minden lehetséges folytatást végiggondol a játék végéig, és azt a lépést")
+    print("  választja, amely a legrosszabb esetben is a legjobb neki. Az alfa-béta vágás")
+    print("  kihagyja azokat az ágakat, amelyek már biztosan nem változtatnak a döntésen.")
+    print("")
+    print("  Te vagy az " + konzol.szin("1;34", "X") + ", a gép az " + konzol.szin("1;31", "O") + ".")
+    kezd := (await konzol.beker("  Te kezdesz? (i/n) ")).kisbetus()
+    gep_jon := kezd == "n" or kezd == "nem"
+
+    t := [URES, URES, URES, URES, URES, URES, URES, URES, URES]
+    rajzol(t)
+    while nyertes(t) == "" and not tele(t)
+        if gep_jon
+            await konzol.tunodik("  A gép gondolkodik…", 400)
+            e := minimax(t, true, 0, -1000, 1000)
+            t[e.lepes] = GEP
+            print("  A gép a(z) " + string(e.lepes + 1) + ". mezőre lép  "
+                  + konzol.halvany("(" + string(e.allasok) + " állást vizsgált meg; ") + velemeny(e.pont)
+                  + konzol.halvany(")"))
+        else
+            i := await ember_lep(t)
+            if i < 0
+                print("  Feladtad. A gép nyert – legközelebb talán! 😉")
+                return
+            t[i] = EMBER
+        rajzol(t)
+        gep_jon = not gep_jon
+
+    ny := nyertes(t)
+    if ny == GEP
+        print(konzol.szin("1;31", "  A gép nyert!") + " A minimax nem hibázik.")
+    elif ny == EMBER
+        print(konzol.szin("1;32", "  Nyertél!") + " Ez elvileg lehetetlen… találtál egy hibát a programban!")
+    else
+        print(konzol.szin("1;33", "  Döntetlen.") + " Ez a legjobb, amit a tökéletes játékos ellen el lehet érni.")

@@ -1,0 +1,191 @@
+module masolas
+use fajl
+use futtato
+use naplo
+use seged (sorok, kozott, egesz, meret, igazit)
+
+# Az alkötetek átvitele btrfs send | receive-vel, és a /boot (EFI) másolása.
+# A forrás fájlrendszert csak olvassuk: a csak olvasható ideiglenes pillanatképeken kívül
+# (amelyeket a másolás után törlünk) semmit nem írunk rá.
+
+pub const REGI = "/mnt/ssdk_regi"
+pub const UJ = "/mnt/ssdk_uj"
+pub const UJ_BOOT = "/mnt/ssdk_uj_boot"
+const UTOTAG = "_koltozes"
+
+pub record Alkotetek
+    felso: [string]          # a fájlrendszer gyökerében lévők (@, @home ...): teljes tartalommal
+    beagyazott: [string]     # alkötetben lévő alkötetek (@/.snapshots ...): üresen jönnek létre
+    kihagyott: int           # snapper-pillanatképek (nem visszük át)
+    csak_fstab: bool         # nem root: a lista az fstab-ból jön, a beágyazottak nem látszanak
+
+fn ideiglenes(nev: string) -> bool
+    for r in nev.darabol("/")
+        if r.vegzodik(UTOTAG)
+            return true
+    return false
+
+pub async fn alkotetek() -> Alkotetek
+    a := Alkotetek(felso: [], beagyazott: [], kihagyott: 0, csak_fstab: false)
+    ki := await futtato.kerdez_csendes("btrfs", ["subvolume", "list", "/"])
+    utak: [string] = []
+    for sor in sorok(ki)
+        i := sor.keres(" path ")
+        if i >= 0
+            utak.push(sor.szelet(i + 6, len(sor)))
+    if len(utak) == 0
+        a.csak_fstab = true
+        fstab := await fajl.olvas("/etc/fstab") else => ""
+        for sor in sorok(fstab)
+            if not sor.kezdodik("#") and sor.tartalmaz("subvol=")
+                s := kozott(sor, "subvol=", ",").darabol("")[0]
+                if s.kezdodik("/")
+                    s = s.szelet(1, len(s))
+                if s != "" and not utak.tartalmaz(s)
+                    utak.push(s)
+    for u in utak
+        if not ideiglenes(u) and not u.tartalmaz("/")
+            a.felso.push(u)
+    for u in utak
+        if ideiglenes(u) or not u.tartalmaz("/")
+            continue
+        if u.tartalmaz("/.snapshots/")
+            a.kihagyott = a.kihagyott + 1
+        elif a.felso.tartalmaz(u.darabol("/")[0])
+            a.beagyazott.push(u)
+    a.beagyazott = a.beagyazott.rendez()     # a szülő mindig a gyereke elé kerül
+    return a
+
+# --- csatolás ---
+
+async fn csatolt_eszkoz(hely: string) -> string
+    ki := await futtato.kerdez_csendes("findmnt", ["-no", "SOURCE", "--mountpoint", hely])
+    return ki.levag()
+
+pub async fn csatol(eszkoz: string, hely: string, opciok: string) -> !
+    if futtato.eles_mod()
+        van := await csatolt_eszkoz(hely)
+        if van != ""
+            if van.kezdodik(eszkoz)
+                await naplo.info(hely + " már csatolva (" + van + ")")
+                return
+            return hiba(hely + " helyre már más van csatolva: " + van)
+    try await futtato.fut("mkdir", ["-p", hely])
+    try await futtato.fut("mount", ["-o", opciok, eszkoz, hely])
+
+pub async fn lecsatol(hely: string)
+    if futtato.eles_mod()
+        if await csatolt_eszkoz(hely) == ""
+            return
+    await futtato.fut("umount", [hely]) else e => naplo.figyel("nem sikerült lecsatolni: " + e)
+
+# --- alkötetek ---
+
+async fn torol_ha_van(ut: string) -> !
+    if futtato.eles_mod() and fajl.letezik(ut)
+        try await futtato.fut("btrfs", ["subvolume", "delete", ut])
+
+pub async fn masol_alkotet(nev: string) -> !
+    regi_ideig := REGI + "/" + nev + UTOTAG
+    uj_ideig := UJ + "/" + nev + UTOTAG
+    uj := UJ + "/" + nev
+    if futtato.eles_mod() and fajl.letezik(uj)
+        # egy korábbi futás már átvitte – csak a maradék ideiglenest takarítjuk
+        try await torol_ha_van(uj_ideig)
+        try await torol_ha_van(regi_ideig)
+        await naplo.jo(nev + ": már a célon van, kihagyom")
+        return
+    try await torol_ha_van(uj_ideig)          # félbeszakadt receive maradéka
+    try await torol_ha_van(regi_ideig)
+    await naplo.info(nev + ": pillanatkép és átvitel …")
+    try await futtato.fut("btrfs", ["subvolume", "snapshot", "-r", REGI + "/" + nev, regi_ideig])
+    try await futtato.fut("bash", ["-c",
+        "set -o pipefail; btrfs send --proto 0 --compressed-data \"$1\" | btrfs receive \"$2\"",
+        "bash", regi_ideig, UJ])
+    try await futtato.fut("btrfs", ["subvolume", "snapshot", uj_ideig, uj])
+    try await futtato.fut("btrfs", ["subvolume", "delete", uj_ideig])
+    try await futtato.fut("btrfs", ["subvolume", "delete", regi_ideig])
+    if futtato.eles_mod()
+        await naplo.jo(nev + ": kész")
+
+# A beágyazott alkötet a pillanatképben üres könyvtárként jelenik meg; a helyén
+# üres alkötetet hozunk létre, az eredeti jogosultságokkal.
+pub async fn beagyazott_letrehoz(ut: string) -> !
+    cel := UJ + "/" + ut
+    forras := REGI + "/" + ut
+    if futtato.eles_mod()
+        if await futtato.sikerul("btrfs", ["subvolume", "show", cel])
+            await naplo.jo(ut + ": már létezik")
+            return
+    if futtato.eles_mod() and fajl.letezik(cel)
+        try await futtato.fut("rmdir", [cel])
+    else
+        try await futtato.fut("mkdir", ["-p", szulo(cel)])
+    try await futtato.fut("btrfs", ["subvolume", "create", cel])
+    mod := "(eredeti)"
+    tul := "(eredeti)"
+    if futtato.eles_mod()
+        m := try await futtato.kerdez("stat", ["-c", "%a", forras])
+        t := try await futtato.kerdez("stat", ["-c", "%u:%g", forras])
+        mod = m.levag()
+        tul = t.levag()
+    try await futtato.fut("chmod", [mod, cel])
+    try await futtato.fut("chown", [tul, cel])
+
+fn szulo(ut: string) -> string
+    i := -1
+    for j, ch in ut.karakterek()
+        if ch == "/"
+            i = j
+    if i <= 0
+        return "/"
+    return ut.szelet(0, i)
+
+# --- EFI (/boot) ---
+
+pub async fn boot_masol() -> !
+    # vfat-on nincs tulajdonos/jogosultság, ezért csak az időbélyegeket őrizzük meg
+    try await futtato.fut("cp", ["-rT", "--preserve=timestamps", "/boot", UJ_BOOT])
+    try await futtato.fut("sync", [])
+
+# --- ellenőrzés ---
+
+async fn du(ut: string) -> int
+    ki := await futtato.kerdez_csendes("du", ["-sxb", ut])
+    r := ki.darabol("")
+    if len(r) == 0
+        return -1
+    return egesz(r[0])
+
+async fn fajlszam(ut: string) -> int
+    ki := await futtato.kerdez_csendes("sh", ["-c", "find \"$1\" -type f | wc -l", "sh", ut])
+    return egesz(ki)
+
+# true, ha minden rendben; az eltéréseket kiírja.
+pub async fn ellenoriz(a: Alkotetek) -> bool
+    jo := true
+    for nev in a.felso
+        r := await du(REGI + "/" + nev)
+        u := await du(UJ + "/" + nev)
+        elteres := r - u
+        if elteres < 0
+            elteres = -elteres
+        sor := igazit(nev, 10) + " régi " + igazit(meret(r), 12) + " új " + igazit(meret(u), 12)
+        # élő rendszer: a napló/gyorsítótár közben változhat, ezért van tűrés
+        if u < 0 or (elteres > r / 50 and elteres > 256 * 1024 * 1024)
+            await naplo.figyel(sor + " ← nagy eltérés!")
+            jo = false
+        else
+            await naplo.jo(sor)
+    for ut in a.beagyazott
+        if not await futtato.sikerul("btrfs", ["subvolume", "show", UJ + "/" + ut])
+            await naplo.figyel(ut + ": hiányzik az alkötet")
+            jo = false
+    rb := await fajlszam("/boot")
+    ub := await fajlszam(UJ_BOOT)
+    if rb != ub or rb == 0
+        await naplo.figyel("EFI: a /boot-on " + string(rb) + " fájl van, az újon " + string(ub))
+        jo = false
+    else
+        await naplo.jo("EFI: mind a(z) " + string(ub) + " fájl átmásolva")
+    return jo

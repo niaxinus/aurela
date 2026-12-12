@@ -1,0 +1,18 @@
+# Stringek: összefűzés, darabolás, keresés, átalakítás.
+use io (print)
+
+fn main()
+    szavak := ["árvíz", "tűrő", "tükör", "fúró", "gép", "alma", "körte"]
+    hossz := 0
+    talalat := 0
+    for kor in 0..150000
+        sor := ""
+        for sz in szavak
+            sor = sor + sz + " "
+        reszek := sor.levag().darabol(" ")
+        hossz = hossz + len(reszek) + len(sor.nagybetus())
+        if sor.tartalmaz("tükör") and sor.keres("gép") > 0
+            talalat = talalat + 1
+        hossz = hossz + len(reszek.osszefuz("-").csere("-", "+"))
+    print(hossz)
+    print(talalat)

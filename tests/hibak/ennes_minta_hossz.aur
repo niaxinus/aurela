@@ -1,0 +1,5 @@
+# hiba: 4:9: az ennesnek 2 eleme van, a mintának 3
+fn main()
+    match (1, 2)
+        (a, b, c) => return
+        _ => return

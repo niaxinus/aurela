@@ -1,0 +1,3 @@
+# hiba: 3:1: tabulátor nem használható behúzásra, használj szóközt
+fn main()
+	x := 1

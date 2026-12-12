@@ -1,0 +1,5 @@
+# Indulási idő: a legkisebb program (a szálkészlet és a futtatókörnyezet indítása látszik rajta).
+use io (print)
+
+fn main()
+    print("kész")

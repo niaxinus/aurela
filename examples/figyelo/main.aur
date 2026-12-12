@@ -1,0 +1,43 @@
+# Nyomkövetés BPF-fel: a kernel a getpid() rendszerhívás minden belépésénél lefuttatja a
+# `szamol` programot, amely folyamatonként számolja a hívásokat egy BPF-mapben. A program maga
+# is hívja a getpid()-et, és a mapből visszaolvassa, hányszor látta a kernel.
+#
+#   figyelo [n]       n hívás (alapértelmezés: 5), utána az eredmény; root kell
+use io (print)
+use bpf
+use rendszer
+
+# folyamatazonosító → getpid-hívások száma
+hivasok: {int: u64} = {}
+
+# a sys_enter_* tracepointok rekordja: 8 bájt közös fejléc, majd a rendszerhívás száma (int)
+const GETPID: i32 = 39
+
+@bpf("tracepoint/syscalls/sys_enter_getpid")
+fn szamol(tp: bpf.Tracepoint) -> int
+    if tp.i32(8) != GETPID
+        return 0
+    pid := bpf.pid()
+    hivasok[pid] = hivasok[pid] + 1
+    return 0
+
+fn main()
+    args := io.argumentumok()
+    n := 5
+    if len(args) == 1
+        n = try args[0].egesz()
+    prog := bpf.betolt(szamol) else e =>
+        print("figyelo: HIBA  " + e)
+        io.kilep(1)
+        return
+    sajat := rendszer.pid()
+    elotte := hivasok[sajat]
+    for i in 0..n
+        rendszer.pid()
+    latott := hivasok[sajat] - elotte
+    bpf.levalaszt(prog)
+    if latott == u64(n)
+        print($"figyelo: ok    a kernel {latott} getpid-hívást látott ettől a folyamattól")
+    else
+        print($"figyelo: HIBA  {n} hívásból {latott}-t látott a kernel")
+        io.kilep(1)

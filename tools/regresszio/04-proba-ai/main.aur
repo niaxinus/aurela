@@ -1,0 +1,63 @@
+module main
+use io (print)
+use konzol
+use csevego
+use neuralis
+use bayes
+use amoba
+
+# Aurél – bemutató mesterséges intelligencia program konzolra.
+#   aurela run main.aur        interaktív menü
+#   aurela run main.aur 2      közvetlenül a 2. bemutató
+
+fn logo()
+    print("")
+    print(konzol.szin("1;36", "     █████╗ ██╗   ██╗██████╗ ███████╗██╗     "))
+    print(konzol.szin("1;36", "    ██╔══██╗██║   ██║██╔══██╗██╔════╝██║     "))
+    print(konzol.szin("1;35", "    ███████║██║   ██║██████╔╝█████╗  ██║     "))
+    print(konzol.szin("1;35", "    ██╔══██║██║   ██║██╔══██╗██╔══╝  ██║     "))
+    print(konzol.szin("1;34", "    ██║  ██║╚██████╔╝██║  ██║███████╗███████╗"))
+    print(konzol.szin("1;34", "    ╚═╝  ╚═╝ ╚═════╝ ╚═╝  ╚═╝╚══════╝╚══════╝"))
+    print(konzol.halvany("      bemutató mesterséges intelligencia · Aurela nyelven"))
+
+fn menu()
+    print("")
+    print("    " + konzol.kiemel("1") + "  Beszélgetés Auréllal          " + konzol.halvany("szabályalapú csevegőrobot"))
+    print("    " + konzol.kiemel("2") + "  Neurális háló tanítása        " + konzol.halvany("a XOR megtanulása visszaterjesztéssel"))
+    print("    " + konzol.kiemel("3") + "  Hangulatelemző                " + konzol.halvany("naiv Bayes osztályozó, menet közben tanul"))
+    print("    " + konzol.kiemel("4") + "  Amőba a gép ellen             " + konzol.halvany("minimax keresés alfa-béta vágással"))
+    print("    " + konzol.kiemel("q") + "  Kilépés")
+    print("")
+
+async fn futtat(valasztas: string) -> bool
+    if valasztas == "1"
+        await csevego.bemutato()
+    elif valasztas == "2"
+        await neuralis.bemutato()
+    elif valasztas == "3"
+        await bayes.bemutato()
+    elif valasztas == "4"
+        await amoba.bemutato()
+    else
+        return false
+    return true
+
+fn main()
+    await konzol.elokeszit()
+    logo()
+    args := io.argumentumok()
+    if len(args) > 0
+        if not await futtat(args[0])
+            print("Ismeretlen bemutató: " + args[0] + " (1–4)")
+            io.kilep(2)
+    while true
+        menu()
+        v := (await konzol.beker("  Válassz (1–4, q): ")).kisbetus()
+        if v == "q" or v == "k" or v == "x" or v == "kilépés"
+            print("")
+            print("  Viszlát! 👋")
+            io.kilep(0)
+        if v == ""
+            continue
+        if not await futtat(v)
+            print("  Ismeretlen választás: " + v)

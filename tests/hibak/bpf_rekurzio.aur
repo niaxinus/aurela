@@ -1,0 +1,11 @@
+# hiba: 6:14: a(z) 'szur' BPF-programban nem használható: rekurzió ('le' önmagát hívja) (hívásláncon át: szur → le)
+use bpf
+fn le(n: int) -> int
+    if n <= 0
+        return 0
+    return le(n - 1)
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    return le(cs.hossz())
+fn main()
+    x := 1

@@ -1,0 +1,110 @@
+module jellemzok
+use math
+use protokoll
+
+# A lezárt barokból számolt bemenet a hálónak. Az ártávolságok ATR(14)-ben mérve és
+# ±3-ra vágva, így a jellemzők szimbólumtól és idősíktól függetlenül hasonló nagyságúak.
+
+pub const DB = 15          # a jellemzők száma
+const ABLAK = 300          # ennyi barra emlékszik
+const MIN_BAR = 60         # ennyi bar kell az első jellemzővektorhoz
+
+barok: [protokoll.Bar] = []
+
+pub fn torol()
+    barok = []
+
+pub fn hozzaad(b: protokoll.Bar)
+    barok.push(b)
+    if len(barok) > ABLAK
+        barok.torol(0)
+
+pub fn kesz() -> bool
+    return len(barok) >= MIN_BAR
+
+pub fn utolso() -> protokoll.Bar
+    return barok[len(barok) - 1]
+
+fn vag(x: float) -> float
+    return math.max(-3.0, math.min(3.0, x))
+
+# Átlagos valódi tartomány az utolsó n barra (árban).
+pub fn atr(n: int) -> float
+    u := len(barok) - 1
+    s := 0.0
+    for j in 0..n
+        b := barok[u - j]
+        e := barok[u - j - 1].c
+        tr := math.max(b.h - b.l, math.max(math.abs(b.h - e), math.abs(b.l - e)))
+        s = s + tr
+    return s / float(n)
+
+# Az átlagos |close − open| az utolsó n barra (árban): ennyit hoz átlagosan egy jó irányú bar.
+pub fn atlag_mozgas(n: int) -> float
+    u := len(barok) - 1
+    s := 0.0
+    for j in 0..n
+        s = s + math.abs(barok[u - j].c - barok[u - j].o)
+    return s / float(n)
+
+fn rsi(n: int) -> float
+    u := len(barok) - 1
+    fel := 0.0
+    le := 0.0
+    for j in 0..n
+        d := barok[u - j].c - barok[u - j - 1].c
+        if d > 0.0
+            fel = fel + d
+        else
+            le = le - d
+    if fel + le <= 0.0
+        return 0.0
+    return fel / (fel + le) * 2.0 - 1.0     # -1 .. +1
+
+# A jellemzővektor a következő barhoz (csak ha kesz()); pont: a szimbólum point-ja.
+pub fn szamol(pont: float) -> [float]
+    u := len(barok) - 1
+    b := barok[u]
+    a := math.max(atr(14), pont)
+    x: [float] = []
+    # 1. hozam 1 / 3 / 5 / 10 barra
+    x.push(vag((b.c - barok[u - 1].c) / a))
+    x.push(vag((b.c - barok[u - 3].c) / a))
+    x.push(vag((b.c - barok[u - 5].c) / a))
+    x.push(vag((b.c - barok[u - 10].c) / a))
+    # 2. az utolsó bar teste, tartománya és kanócai
+    x.push(vag((b.c - b.o) / a))
+    tart := b.h - b.l
+    x.push(vag(tart / a))
+    felso := 0.0
+    also := 0.0
+    if tart > 0.0
+        felso = (b.h - math.max(b.o, b.c)) / tart
+        also = (math.min(b.o, b.c) - b.l) / tart
+    x.push(felso)
+    x.push(also)
+    # 3. hely az utolsó 20 bar sávjában (-1: alja, +1: teteje)
+    lo := b.l
+    hi := b.h
+    for j in 0..20
+        lo = math.min(lo, barok[u - j].l)
+        hi = math.max(hi, barok[u - j].h)
+    hely := 0.0
+    if hi > lo
+        hely = (b.c - lo) / (hi - lo) * 2.0 - 1.0
+    x.push(hely)
+    # 4. volatilitás-rezsim: ATR(14) / ATR(50)
+    x.push(vag(a / math.max(atr(50), pont) - 1.0))
+    # 5. forgalom: az utolsó bar tickszáma az előző 20 átlagához képest
+    vs := 0.0
+    for j in 1..21
+        vs = vs + barok[u - j].v
+    x.push(vag(b.v / math.max(vs / 20.0, 1.0) - 1.0))
+    # 6. napszak (a következő bar nyitásának ideje, szerveridő)
+    perc := float((b.ido + (b.ido - barok[u - 1].ido)) % 86400) / 86400.0
+    x.push(math.sin(2.0 * math.PI * perc))
+    x.push(math.cos(2.0 * math.PI * perc))
+    # 7. spread és RSI(14)
+    x.push(vag(b.spread * pont / a))
+    x.push(rsi(14))
+    return x

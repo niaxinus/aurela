@@ -1,0 +1,8 @@
+# Második segédmodul: álnévvel importálva, és maga is importál.
+use seged.geo
+
+pub fn negyzet(x: int) -> int
+    return x * x
+
+pub fn origo_tavolsag(x: float, y: float) -> float
+    return geo.hossz2(geo.Pont(x: x, y: y))

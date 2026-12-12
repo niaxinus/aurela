@@ -1,0 +1,8 @@
+# hiba: 3:1: BPF-modulban a szótár BPF-map lesz: kulcsa és értéke egész szám vagy bool lehet, nem '{string: int}'
+use bpf
+m: {string: int} = {}
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    return bpf.ATENGED
+fn main()
+    x := 1

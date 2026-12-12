@@ -1,0 +1,8 @@
+# hiba: 8:26: ez a függvény nem futtatható GPU-n: async művelet (async fn, await, feladat) (5. sor)
+use gpu
+use ido
+fn f(x: int) -> int
+    t := ido.var(1)
+    return x
+fn main()
+    a := gpu.map([1, 2], f)

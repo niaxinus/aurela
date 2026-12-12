@@ -1,0 +1,9 @@
+# Segédmodul: felsorolt típus másik modulban, pont-szintaxissal hívható függvénnyel.
+pub enum Alak
+    Kor(sugar: float)
+    Negyzet(oldal: float)
+
+pub fn terulet(a: Alak) -> float
+    match a
+        Kor(r) => return 3.14159 * r * r
+        Negyzet(o) => return o * o

@@ -1,0 +1,57 @@
+module naplo
+use io (print)
+use rendszer
+
+# Színes konzolkimenet + naplófájl (csak éles módban, soronként azonnal kiírva).
+
+esc := ""
+fajlnev := ""
+
+pub async fn indit(ut: string, szines: bool)
+    fajlnev = ut
+    if szines
+        esc = await rendszer.kimenet("printf", ["\\033"]) else => ""
+
+pub fn szin(kod: string, s: string) -> string
+    if esc != ""
+        return esc + "[" + kod + "m" + s + esc + "[0m"
+    return s
+
+async fn fajlba(sor: string)
+    if fajlnev == ""
+        return
+    belyeg := await rendszer.kimenet("date", ["+%F %T"]) else => ""
+    args := ["-c", "printf '%s\\n' \"$2\" >> \"$1\"", "sh", fajlnev, belyeg.levag() + " " + sor]
+    await rendszer.kimenet("sh", args) else e => print("napló írási hiba: " + e)
+
+async fn ir(jel: string, kod: string, uzenet: string)
+    print(szin(kod, jel + " " + uzenet))
+    await fajlba(jel + " " + uzenet)
+
+pub async fn cim(u: string)
+    print("")
+    print(szin("1;36", "━━ " + u + " ━━"))
+    await fajlba("━━ " + u + " ━━")
+
+pub async fn info(u: string)
+    await ir("·", "0", u)
+
+pub async fn jo(u: string)
+    await ir("✔", "32", u)
+
+pub async fn figyel(u: string)
+    await ir("⚠", "33", u)
+
+pub async fn hiba_(u: string)
+    await ir("✖", "1;31", u)
+
+# Futtatott (vagy próba módban csak kiírt) parancs.
+pub async fn parancs(u: string, eles: bool)
+    if eles
+        await ir("$", "2", u)
+    else
+        print(szin("35", "  [próba] ") + u)
+
+# Csak a konzolra, a naplóba nem.
+pub fn ki(u: string)
+    print(u)

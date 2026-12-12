@@ -1,0 +1,9 @@
+# hiba: 6:17: a(z) 'szur' BPF-programban nem használható: async művelet (async fn, await, feladat)
+use bpf
+use ido
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    t := ido.var(1)
+    return bpf.ATENGED
+fn main()
+    x := 1

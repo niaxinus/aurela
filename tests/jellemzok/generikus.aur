@@ -1,0 +1,54 @@
+# Generikus függvények és rekordok: típusonkénti példányosítás, kikövetkeztetés az argumentumokból.
+use seged.verem
+
+record Par[A, B]
+    elso: A
+    masodik: B
+
+fn elso_vagy[T](xs: [T], alap: T) -> T
+    if len(xs) == 0
+        return alap
+    return xs[0]
+
+fn csere[A, B](p: Par[A, B]) -> Par[B, A]
+    return Par(elso: p.masodik, masodik: p.elso)
+
+fn lekepez[T, U](xs: [T], f: fn(T) -> U) -> [U]
+    ki: [U] = []
+    for x in xs
+        ki.push(f(x))
+    return ki
+
+fn hossz[T](xs: [T]) -> int
+    if len(xs) == 0
+        return 0
+    return 1 + hossz(xs.szelet(1, len(xs)))
+
+async fn kesleltet[T](x: T) -> T
+    return x
+
+test "generikus függvény több típussal"
+    assert elso_vagy([3, 4], 0) == 3
+    ures: [string] = []
+    assert elso_vagy(ures, "nincs") == "nincs"
+    assert [5, 6].elso_vagy(0) == 5
+    assert elso_vagy[float]([], 1.5) == 1.5
+    assert hossz([1, 2, 3, 4]) == 4
+    assert hossz(["a"]) == 1
+
+test "lambda a típusparaméterek kikövetkeztetésével"
+    assert lekepez([1, 2, 3], x => x * 10) == [10, 20, 30]
+    assert lekepez(["a", "bb"], s => len(s)) == [1, 2]
+
+test "generikus rekord"
+    p := Par(elso: 1, masodik: "egy")
+    q := csere(p)
+    assert q.elso == "egy" and q.masodik == 1
+    r: Par[float, bool] = Par(elso: 2.5, masodik: true)
+    assert string(r) == "Par[float, bool](elso: 2.5, masodik: true)"
+
+test "modulok között és async"
+    v := verem.betesz(verem.Verem[int](elemek: []), 7)
+    assert verem.teteje(v, -1) == 7
+    assert verem.teteje(verem.Verem[string](elemek: []), "üres") == "üres"
+    assert await kesleltet("async") == "async"

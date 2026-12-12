@@ -1,0 +1,335 @@
+module main
+use io (print)
+use fajl
+use ido
+use rendszer
+use parancsok
+use beagyazott (ALAP, VEGE, FUTTATO, OLVASO, MINTA)
+use kesztetes (Jelek)
+
+# nxsh – niaxinus shell
+#
+# Bash-kompatibilis héj magyar rövid parancsokkal. A nyelvi elemzést és végrehajtást a
+# bash végzi (így minden bash-szintaxis és -szkript változtatás nélkül működik), az nxsh
+# adja a munkamenetet: kérdés, sorbekérés előzményekkel, a héj állapotának megőrzése
+# parancsról parancsra (könyvtár, változók, függvények, aliasok, opciók), a magyar
+# parancsok és a súgó.
+#
+#   nxsh                       interaktív héj
+#   nxsh -c 'parancs' [$0 …]   egy parancssor végrehajtása
+#   nxsh szkript.sh [arg …]    szkript futtatása
+#   nxsh -l                    bejelentkezési héj (profilok betöltése)
+
+const VERZIO = "1.0.0"
+# A héj maga figyelmen kívül hagyja a Ctrl+C-t (az indító `env --ignore-signal`-lal indítja),
+# a futtatott parancsok viszont az alapértelmezett kezelést kapják vissza.
+const JELZESEK = "--default-signal=INT,QUIT"
+
+record Kornyezet
+    home: string
+    cache: string      # ~/.cache/nxsh
+    futasi: string     # $XDG_RUNTIME_DIR vagy /tmp
+    bash: string       # a bash teljes útvonala
+    felh: string
+    gepnev: string
+    betoltve: bool     # NXSH_BETOLTVE: a profilok már betöltődtek egy szülő nxsh-ban
+
+record Kapcsolok
+    login: bool
+    interaktiv: bool
+    stdin: bool
+    van_c: bool
+    atadott: [string]  # a bash-nak továbbadott kapcsolók (-e, -x, -o …)
+    maradek: [string]  # a kapcsolók utáni argumentumok
+
+fn hasznalat()
+    print("nxsh " + VERZIO + " – niaxinus shell (bash-kompatibilis, magyar parancsokkal)")
+    print("")
+    print("Használat:")
+    print("  nxsh                        interaktív héj")
+    print("  nxsh -c 'parancs' [$0 …]    egy parancssor végrehajtása")
+    print("  nxsh <szkript> [arg …]      szkript futtatása")
+    print("  nxsh -s [arg …]             parancsok a szabványos bemenetről")
+    print("  nxsh -l | --login           bejelentkezési héj (/etc/profile, ~/.profile)")
+    print("  nxsh -i                     interaktív mód kényszerítése")
+    print("  nxsh --parancsok            a magyar parancsok listája")
+    print("  nxsh --verzio               verzió")
+    print("")
+    print("A bash kapcsolói (-e, -u, -x, -o …, -O …) változatlanul továbbadódnak.")
+
+async fn kornyezet() -> Kornyezet!
+    script := "printf '%s\\n' \"$HOME\" \"${XDG_CACHE_HOME:-$HOME/.cache}/nxsh\" \"${XDG_RUNTIME_DIR:-/tmp}\" \"$(command -v bash)\" \"${USER:-$(id -un)}\" \"$(uname -n)\" \"${NXSH_BETOLTVE-}\""
+    ki := try await rendszer.kimenet("sh", ["-c", script])
+    s := ki.darabol("\n")
+    if len(s) < 7
+        return hiba("nem sikerült lekérdezni a környezetet")
+    b := s[3]
+    if b == ""
+        return hiba("a bash nem található (az nxsh-nak szüksége van rá)")
+    gepnev := s[5]
+    p := gepnev.keres(".")
+    if p > 0
+        gepnev = gepnev.szelet(0, p)
+    return Kornyezet(home: s[0], cache: s[1], futasi: s[2], bash: b, felh: s[4], gepnev: gepnev, betoltve: s[6] != "")
+
+# A teljes előtöltő: alapok + a táblázatból generált magyar parancsok + login-zárás.
+fn elotolto() -> string
+    return ALAP.osszefuz("\n") + "\n" + parancsok.bash_definiciok() + VEGE.osszefuz("\n") + "\n"
+
+async fn ir(ut: string, szoveg: string) -> !
+    await fajl.ir(ut, szoveg) else e =>
+        return hiba(ut + ": " + e)
+
+# A nem interaktív módok előtöltője a gyorsítótárban; csak akkor íródik újra, ha változott.
+async fn elotolto_ut(k: Kornyezet) -> string!
+    dir := k.cache + "/" + VERZIO
+    ut := dir + "/elo.sh"
+    elo := elotolto()
+    regi := ""
+    if fajl.letezik(ut) and fajl.letezik(dir + "/sugo.txt")
+        regi = await fajl.olvas(ut) else => ""
+    if regi != elo
+        try await rendszer.kimenet("mkdir", ["-p", dir])
+        try await ir(dir + "/sugo.txt", parancsok.sugo(VERZIO))
+        try await ir(ut + ".uj", elo)
+        try await rendszer.kimenet("mv", ["-f", ut + ".uj", ut])
+    return ut
+
+fn kapcsolok(args: [string]) -> Kapcsolok
+    k := Kapcsolok(login: false, interaktiv: false, stdin: false, van_c: false, atadott: [], maradek: [])
+    i := 0
+    while i < len(args)
+        x := args[i]
+        if x == "--"
+            i = i + 1
+            break
+        if x == "--help" or x == "--sugo"
+            hasznalat()
+            io.kilep(0)
+        if x == "--version" or x == "--verzio"
+            print("nxsh " + VERZIO + " (Aurela)")
+            io.kilep(0)
+        if x == "--parancsok"
+            print(parancsok.sugo(VERZIO))
+            io.kilep(0)
+        if x == "--norc" or x == "--noprofile" or x == "--noediting"
+            i = i + 1
+            continue
+        if x == "--login"
+            k.login = true
+        elif x == "-o" or x == "+o" or x == "-O" or x == "+O"
+            k.atadott.push(x)
+            if i + 1 < len(args)
+                i = i + 1
+                k.atadott.push(args[i])
+        elif x.kezdodik("--")
+            k.atadott.push(x)
+        elif len(x) > 1 and (x.kezdodik("-") or x.kezdodik("+"))
+            elojel := x[0]
+            for ch in x.szelet(1, len(x))
+                if elojel == "-" and ch == "c"
+                    k.van_c = true
+                elif elojel == "-" and ch == "l"
+                    k.login = true
+                elif elojel == "-" and ch == "i"
+                    k.interaktiv = true
+                elif elojel == "-" and ch == "s"
+                    k.stdin = true
+                elif elojel == "-" and ch == "h"
+                    hasznalat()
+                    io.kilep(0)
+                else
+                    k.atadott.push(elojel + ch)
+        else
+            break
+        i = i + 1
+    k.maradek = args.szelet(i, len(args))
+    return k
+
+# -c, szkript és szabványos bemenet: a bash közvetlenül fut, az előtöltő a BASH_ENV-ből jön.
+async fn nem_interaktiv(kz: Kornyezet, k: Kapcsolok, terminal: bool) -> int
+    elo := await elotolto_ut(kz) else e =>
+        print("nxsh: " + e)
+        return 1
+    env_args := [JELZESEK, "BASH_ENV=" + elo]
+    if k.login
+        env_args.push("NXSH_LOGIN=1")
+    env_args.push(kz.bash)
+    env_args.push("--norc")
+    env_args.push("--noprofile")
+    env_args.push("-O")
+    env_args.push("expand_aliases")
+    for x in k.atadott
+        env_args.push(x)
+    if k.van_c
+        if len(k.maradek) == 0
+            print("nxsh: -c: a kapcsolónak paraméter kell (a parancssor)")
+            return 2
+        env_args.push("-c")
+        env_args.push(k.maradek[0])
+        if len(k.maradek) == 1
+            env_args.push("nxsh")
+        for x in k.maradek.szelet(1, len(k.maradek))
+            env_args.push(x)
+    elif len(k.maradek) > 0 and not k.stdin
+        for x in k.maradek
+            env_args.push(x)
+    else
+        env_args.push("-s")
+        for x in k.maradek
+            env_args.push(x)
+    return await rendszer.futtat("env", env_args) else e =>
+        print("nxsh: " + e)
+        return 127
+
+# ---------------------------------------------------------------- interaktív mód
+
+fn szam(s: string, alap: int) -> int
+    return s.levag().egesz() else => alap
+
+async fn torol_fajl(ut: string)
+    if fajl.letezik(ut)
+        await rendszer.futtat("rm", ["-f", ut]) else => 0
+
+async fn udvozlet(kz: Kornyezet, j: Jelek)
+    rc := kz.home + "/.nxshrc"
+    if fajl.letezik(rc)
+        return
+    await fajl.ir(rc, MINTA.osszefuz("\n") + "\n") else => print("nxsh: nem sikerült létrehozni: " + rc)
+    print("")
+    print(j.esc + "[1;36m  nxsh " + VERZIO + j.esc + "[0m – niaxinus shell. Üdv!")
+    print("  Minden bash-parancs működik, mellettük magyar rövidítések: be, fel, lista, masol, torol…")
+    print("  Az összes: " + j.esc + "[1msegitseg" + j.esc + "[0m   Beállítások: ~/.nxshrc (most létrejött)")
+    print("")
+
+fn jelek_uresen() -> Jelek
+    return Jelek(esc: "", be: "", ki: "")
+
+async fn jelek() -> Jelek
+    s := await rendszer.kimenet("printf", ["\\033|\\001|\\002"]) else => ""
+    r := s.darabol("|")
+    if len(r) != 3
+        return jelek_uresen()
+    return Jelek(esc: r[0], be: r[1], ki: r[2])
+
+# Egy parancssor a munkamenetben. Az eredmény: [kilépési kód, könyvtár]; a kilépési kérés
+# a dir/kilep fájlban jelenik meg.
+async fn vegrehajt(kz: Kornyezet, dir: string, sor: string, init: bool, login: bool) -> int
+    await torol_fajl(dir + "/eredmeny")
+    env_args: [string] = []
+    if init
+        env_args = [JELZESEK, "NXSH_DIR=" + dir, "NXSH_MOD=init"]
+        if login
+            env_args.push("-u")
+            env_args.push("NXSH_BETOLTVE")
+    else
+        env_args = ["-i", JELZESEK, "NXSH_DIR=" + dir]
+    for x in [kz.bash, "--norc", "--noprofile", "-c", "source -- \"$NXSH_DIR/futtato.sh\"\n" + sor, "nxsh"]
+        env_args.push(x)
+    kod := await rendszer.futtat("env", env_args) else e =>
+        print("nxsh: " + e)
+        return 127
+    return kod
+
+record Eredmeny
+    rc: int
+    cwd: string
+
+# A futtató által mentett kilépési kód és könyvtár (ha nincs: a megadott tartalék).
+async fn eredmeny(dir: string, rc: int, cwd: string) -> Eredmeny
+    ut := dir + "/eredmeny"
+    if fajl.letezik(ut)
+        e := await fajl.olvas(ut) else => ""
+        sorok := e.darabol("\n")
+        if len(sorok) >= 2 and sorok[1] != ""
+            return Eredmeny(rc: szam(sorok[0], rc), cwd: sorok[1])
+    return Eredmeny(rc: rc, cwd: cwd)
+
+async fn allapot_kod(dir: string, kod: int)
+    ut := dir + "/allapot.sh"
+    a := await fajl.olvas(ut) else => ""
+    if a != ""
+        await fajl.ir(ut, a + "__nx_elozo=" + string(kod) + "\n") else => 0
+
+async fn interaktiv(kz: Kornyezet, k: Kapcsolok) -> int
+    j := await jelek()
+    dir := await rendszer.kimenet("mktemp", ["-d", kz.futasi + "/nxsh.XXXXXXXX"]) else e =>
+        print("nxsh: nem sikerült munkakönyvtárat létrehozni: " + e)
+        return 1
+    dir = dir.levag()
+    await ir(dir + "/futtato.sh", FUTTATO.osszefuz("\n") + "\n") else e =>
+        print("nxsh: " + e)
+        return 1
+    await ir(dir + "/olvaso.sh", OLVASO.osszefuz("\n") + "\n") else e =>
+        print("nxsh: " + e)
+        return 1
+    await ir(dir + "/elo.sh", elotolto()) else e =>
+        print("nxsh: " + e)
+        return 1
+    await ir(dir + "/sugo.txt", parancsok.sugo(VERZIO)) else e =>
+        print("nxsh: " + e)
+        return 1
+
+    await udvozlet(kz, j)
+    await vegrehajt(kz, dir, "", true, k.login)
+    if not fajl.letezik(dir + "/allapot.sh")
+        print("nxsh: az indítás nem sikerült (hiba a ~/.nxshrc-ben vagy a profilban?) – alapállapottal folytatom")
+        await vegrehajt(kz, dir, "", true, false)
+
+    if fajl.letezik(dir + "/kilep")
+        # biztonság: egy hibás ~/.nxshrc / profil ne zárjon ki a bejelentkezési héjból
+        print("nxsh: az indítófájlok (~/.nxshrc, ~/.profile) kilépést kértek – figyelmen kívül hagyva")
+        await torol_fajl(dir + "/kilep")
+    elozmeny := kz.home + "/.nxsh_elozmeny"
+    e0 := await eredmeny(dir, 0, kz.home)
+    rc := 0
+    cwd := e0.cwd
+    eltelt := 0
+    kilepes := 0
+    while true
+        if fajl.letezik(dir + "/kilep")
+            ks := await fajl.olvas(dir + "/kilep") else => "0"
+            kilepes = szam(ks, rc)
+            break
+
+        kerdes := await kesztetes.keszit(j, kz.felh, kz.gepnev, kz.home, cwd, rc, eltelt)
+        await torol_fajl(dir + "/sor")
+        ok := await rendszer.futtat("env", [JELZESEK, kz.bash, "--norc", "--noprofile", dir + "/olvaso.sh", dir, kerdes, kesztetes.folytatas(j), elozmeny]) else => 1
+        if ok == 1
+            print("kilep")
+            kilepes = rc
+            break
+        if ok != 0
+            # Ctrl+C a sorbekérés közben: új sor
+            print("")
+            continue
+        sor := await fajl.olvas(dir + "/sor") else => ""
+        if sor.levag() == ""
+            continue
+
+        t0 := ido.most()
+        kod := await vegrehajt(kz, dir, sor, false, false)
+        eltelt = ido.most() - t0
+        e := await eredmeny(dir, kod, cwd)
+        rc = e.rc
+        cwd = e.cwd
+        if kod > 128 and kod < 160
+            # jelzés (Ctrl+C, Ctrl+\) szakította meg: a kódja legyen a $? a következő parancsban
+            rc = kod
+            await allapot_kod(dir, kod)
+            print("")
+
+    await rendszer.futtat("rm", ["-rf", dir]) else => 0
+    return kilepes
+
+fn main()
+    k := kapcsolok(io.argumentumok())
+    kz := await kornyezet() else e =>
+        print("nxsh: " + e)
+        io.kilep(1)
+        return
+    tkod := await rendszer.futtat("test", ["-t", "0"]) else => 1
+    terminal := tkod == 0
+    if not k.van_c and len(k.maradek) == 0 and (k.interaktiv or terminal)
+        io.kilep(await interaktiv(kz, k))
+    io.kilep(await nem_interaktiv(kz, k, terminal))

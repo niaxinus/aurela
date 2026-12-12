@@ -1,0 +1,5 @@
+# hiba: 3:1: extern függvény nem lehet 'pub' – kifelé egy biztonságos Aurela-függvény adja tovább
+unsafe module main
+pub extern "C" fn strlen(s: string) -> u64
+fn main()
+    return

@@ -1,0 +1,36 @@
+# gpu.zip (két lista elemenként) és f32 a GPU-n: az f32-es kernelhez nem kell 64 bites float,
+# így a csak 32 bites GPU-kon is fut. Az eredmény GPU-n és CPU-n ugyanaz.
+use gpu
+
+fn listak() -> ([int], [float], [f32])
+    xs: [int] = []
+    ys: [float] = []
+    fs: [f32] = []
+    for i in 0..5000
+        xs.push(i)
+        ys.push(float(i) * 0.5)
+        fs.push(f32(i) / 4.0)
+    return (xs, ys, fs)
+
+test "zip két listán"
+    (xs, ys, _) := listak()
+    a := await gpu.zip(xs, ys, (x, y) => float(x) + y)
+    assert len(a) == 5000
+    assert a[4999] == 7498.5
+    b := await gpu.zip(xs, xs, (x, y) => x * y)
+    assert b[100] == 10000
+
+test "f32 map és reduce (pontosan ábrázolható értékekkel)"
+    (_, _, fs) := listak()
+    k: f32 = 2.0
+    m := await gpu.map(fs, x => x * k + 1.0)
+    assert m[4999] == 2500.5
+    s := await gpu.reduce(fs, 0.0, (p, q) => p + q)
+    assert s == 3124375.0
+
+test "zip vegyes típusokkal és bool eredménnyel"
+    (xs, _, fs) := listak()
+    d := await gpu.zip(fs, xs, (x, i) => x * 4.0 == f32(i) and i % 2 == 0)
+    assert d[10]
+    assert not d[11]
+    assert len(d) == 5000

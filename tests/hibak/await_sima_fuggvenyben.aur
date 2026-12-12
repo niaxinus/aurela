@@ -1,0 +1,6 @@
+# hiba: 4:5: await csak 'async fn' függvényben és a main-ben használható (lambdában nem)
+use ido
+fn f()
+    await ido.var(1)
+fn main()
+    f()

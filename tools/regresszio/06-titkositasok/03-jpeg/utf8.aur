@@ -1,0 +1,79 @@
+module utf8
+use bit
+
+# Szigorú UTF-8 dekódolás és kódolás – a JPEG színtér-átalakításának (RGB → YCbCr) megfelelője:
+# a bájtokat kódpontokká alakítja, a kódoló ezeken dolgozik.
+#
+# Csak a szabályos UTF-8-at fogadja el (nincs túlhosszú alak, nincs UTF-16 surrogate, legfeljebb
+# U+10FFFF). Így a kódpontokból visszakódolt bájtsor garantáltan bitre azonos az eredetivel; ha a
+# bemenet nem ilyen, a hívó bináris módra vált.
+
+fn folytato(b: [int], i: int, also: int, felso: int) -> bool
+    return i < len(b) and b[i] >= also and b[i] <= felso
+
+# Bájtok → kódpontok, vagy hiba, ha a bájtsor nem szabályos UTF-8.
+pub fn dekodol(b: [int]) -> [int]!
+    ki: [int] = []
+    i := 0
+    n := len(b)
+    while i < n
+        b0 := b[i]
+        if b0 < 0x80
+            ki.push(b0)
+            i = i + 1
+        elif b0 >= 0xC2 and b0 <= 0xDF
+            if not folytato(b, i + 1, 0x80, 0xBF)
+                return hiba("hibás UTF-8 a(z) " + string(i) + ". bájtnál")
+            ki.push(bit.vagy(bit.balra(bit.es(b0, 0x1F), 6), bit.es(b[i + 1], 0x3F)))
+            i = i + 2
+        elif b0 >= 0xE0 and b0 <= 0xEF
+            also := 0x80
+            felso := 0xBF
+            if b0 == 0xE0
+                also = 0xA0                 # túlhosszú alak kizárva
+            if b0 == 0xED
+                felso = 0x9F                # surrogate (U+D800..U+DFFF) kizárva
+            if not folytato(b, i + 1, also, felso) or not folytato(b, i + 2, 0x80, 0xBF)
+                return hiba("hibás UTF-8 a(z) " + string(i) + ". bájtnál")
+            ki.push(bit.vagy(bit.vagy(bit.balra(bit.es(b0, 0x0F), 12), bit.balra(bit.es(b[i + 1], 0x3F), 6)),
+                             bit.es(b[i + 2], 0x3F)))
+            i = i + 3
+        elif b0 >= 0xF0 and b0 <= 0xF4
+            also := 0x80
+            felso := 0xBF
+            if b0 == 0xF0
+                also = 0x90
+            if b0 == 0xF4
+                felso = 0x8F                # U+10FFFF fölött kizárva
+            if (not folytato(b, i + 1, also, felso) or not folytato(b, i + 2, 0x80, 0xBF)
+                    or not folytato(b, i + 3, 0x80, 0xBF))
+                return hiba("hibás UTF-8 a(z) " + string(i) + ". bájtnál")
+            cp := bit.vagy(bit.balra(bit.es(b0, 0x07), 18), bit.balra(bit.es(b[i + 1], 0x3F), 12))
+            cp = bit.vagy(cp, bit.vagy(bit.balra(bit.es(b[i + 2], 0x3F), 6), bit.es(b[i + 3], 0x3F)))
+            ki.push(cp)
+            i = i + 4
+        else
+            return hiba("hibás UTF-8 a(z) " + string(i) + ". bájtnál")
+    return ki
+
+# Kódpontok → UTF-8 bájtok.
+pub fn kodol(cps: [int]) -> [int]!
+    ki: [int] = []
+    for cp in cps
+        if cp < 0 or cp > 0x10FFFF or (cp >= 0xD800 and cp <= 0xDFFF)
+            return hiba("érvénytelen kódpont: " + string(cp))
+        if cp < 0x80
+            ki.push(cp)
+        elif cp < 0x800
+            ki.push(bit.vagy(0xC0, bit.jobbra(cp, 6)))
+            ki.push(bit.vagy(0x80, bit.es(cp, 0x3F)))
+        elif cp < 0x10000
+            ki.push(bit.vagy(0xE0, bit.jobbra(cp, 12)))
+            ki.push(bit.vagy(0x80, bit.es(bit.jobbra(cp, 6), 0x3F)))
+            ki.push(bit.vagy(0x80, bit.es(cp, 0x3F)))
+        else
+            ki.push(bit.vagy(0xF0, bit.jobbra(cp, 18)))
+            ki.push(bit.vagy(0x80, bit.es(bit.jobbra(cp, 12), 0x3F)))
+            ki.push(bit.vagy(0x80, bit.es(bit.jobbra(cp, 6), 0x3F)))
+            ki.push(bit.vagy(0x80, bit.es(cp, 0x3F)))
+    return ki

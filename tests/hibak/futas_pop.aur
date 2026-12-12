@@ -1,0 +1,4 @@
+# futás: futásidejű hiba (4. sor): pop() üres listán
+fn main()
+    xs: [int] = []
+    x := xs.pop()

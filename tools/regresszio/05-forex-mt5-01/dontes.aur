@@ -1,0 +1,47 @@
+module dontes
+use beallitas
+
+# Kereskedési döntések. A robot csak javasol: az EA minden parancsot újra ellenőriz
+# (demószámla, max. lot, max. spread, napi veszteség, egy pozíció).
+
+pub record Belepes
+    jel: int             # a modell jele (1 vétel, -1 eladás, 0 nincs) – ez nyit virtuális kötést
+    irany: int           # éles belépés: a jel, ha a kapu is átengedi, különben 0
+    ok: string           # miért (nem) lép be – naplózáshoz
+    elony: float         # várható nyereség pontban, a spread után
+
+# p: annak a valószínűsége, hogy az ár előbb emelkedik L-et, mint esik.
+# Vétel várható értéke: p·TP − (1−p)·SL − spread; eladásé ugyanez (1−p)-vel.
+# A kapu: elég virtuális kötés zárult le, és azok átlaga elég jó.
+pub fn belepes(b: beallitas.Beallitas, p: float, spread_pont: float, tanult: int,
+               virt_db: int, virt_atlag: float) -> Belepes
+    sl := float(beallitas.sl(b))
+    tp := float(beallitas.tp(b))
+    ev_vetel := p * tp - (1.0 - p) * sl - spread_pont
+    ev_eladas := (1.0 - p) * tp - p * sl - spread_pont
+    irany := 1
+    ev := ev_vetel
+    if ev_eladas > ev_vetel
+        irany = -1
+        ev = ev_eladas
+    if tanult < b.min_tanult
+        return Belepes(jel: 0, irany: 0, ok: "még tanul", elony: ev)
+    if spread_pont > b.max_spread_pont
+        return Belepes(jel: 0, irany: 0, ok: "nagy spread", elony: ev)
+    if ev < b.min_elony_pont
+        return Belepes(jel: 0, irany: 0, ok: "kicsi előny", elony: ev)
+    if virt_db < b.min_virt
+        return Belepes(jel: irany, irany: 0, ok: "kevés virtuális kötés", elony: ev)
+    if virt_atlag < b.min_virt_atlag
+        return Belepes(jel: irany, irany: 0, ok: "gyenge virtuális eredmény", elony: ev)
+    return Belepes(jel: irany, irany: irany, ok: "jel", elony: ev)
+
+# Kilépés: "" ha marad a pozíció, különben az ok.
+pub fn kilepes(b: beallitas.Beallitas, irany: int, p: float, tartas_ms: int) -> string
+    if b.max_tartas_ms > 0 and tartas_ms > b.max_tartas_ms
+        return "lejárt a tartási idő"
+    if irany > 0 and p < b.kilepesi_kuszob
+        return "a modell lefelé fordult"
+    if irany < 0 and p > 1.0 - b.kilepesi_kuszob
+        return "a modell felfelé fordult"
+    return ""

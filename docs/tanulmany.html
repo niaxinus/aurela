@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Aurela és a kernel – tanulmány</title>
+<style>
+:root {
+  --bg: #faf8f4; --panel: #ffffff; --ink: #1d1b18; --muted: #6a645b; --line: #e2dcd1;
+  --accent: #a2461f; --good: #2f6b3c; --warn: #9a6a00; --bad: #a3282a;
+  --good-bg: #e7f1e8; --warn-bg: #f7eed6; --bad-bg: #f6e2e1; --code-bg: #f1ede5;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #171614; --panel: #1f1e1b; --ink: #ebe6dc; --muted: #a39c8f; --line: #35322d;
+    --accent: #e58a5c; --good: #7fc48d; --warn: #e0b85a; --bad: #ee8a88;
+    --good-bg: #1d2e21; --warn-bg: #33290f; --bad-bg: #351c1c; --code-bg: #26241f;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 17px/1.65 Georgia, "Iowan Old Style", "Palatino Linotype", serif; }
+main { max-width: 860px; margin: 0 auto; padding: 56px 20px 96px; }
+h1, h2, h3, .kicker, th, .tag, figcaption, .meta, nav {
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+.kicker { color: var(--accent); font-size: 13px; letter-spacing: .12em; text-transform: uppercase; font-weight: 600; }
+h1 { font-size: clamp(30px, 5vw, 44px); line-height: 1.15; margin: 10px 0 14px; text-wrap: balance; }
+.lead { font-size: 20px; color: var(--muted); margin: 0 0 8px; }
+.meta { font-size: 13px; color: var(--muted); }
+h2 { font-size: 25px; margin: 60px 0 12px; padding-top: 20px; border-top: 1px solid var(--line); }
+h3 { font-size: 18px; margin: 30px 0 6px; }
+p { margin: 0 0 14px; }
+a { color: var(--accent); }
+code { font: 14px/1.5 ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace;
+  background: var(--code-bg); padding: 1px 5px; border-radius: 4px; }
+pre { background: var(--code-bg); border: 1px solid var(--line); border-radius: 8px;
+  padding: 14px 16px; overflow-x: auto; margin: 0 0 16px; }
+pre code { background: none; padding: 0; font-size: 13.5px; }
+.verdict { background: var(--panel); border: 1px solid var(--line); border-left: 5px solid var(--accent);
+  border-radius: 8px; padding: 20px 22px; margin: 28px 0; }
+.verdict p:last-child { margin-bottom: 0; }
+.verdict strong.big { font-family: system-ui, sans-serif; font-size: 19px; display: block; margin-bottom: 8px; }
+.tablewrap { overflow-x: auto; margin: 0 0 18px; }
+table { border-collapse: collapse; width: 100%; font-size: 15px; background: var(--panel);
+  border: 1px solid var(--line); }
+th, td { text-align: left; vertical-align: top; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+th { font-size: 13px; color: var(--muted); font-weight: 600; white-space: nowrap; }
+tr:last-child td { border-bottom: 0; }
+td.num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.tag { display: inline-block; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: 99px; white-space: nowrap; }
+.g { color: var(--good); background: var(--good-bg); }
+.w { color: var(--warn); background: var(--warn-bg); }
+.b { color: var(--bad); background: var(--bad-bg); }
+ul, ol { padding-left: 22px; margin: 0 0 14px; }
+li { margin-bottom: 5px; }
+figure { margin: 22px 0; }
+figcaption { font-size: 13px; color: var(--muted); margin-top: 8px; }
+svg { width: 100%; height: auto; display: block; }
+svg text { font-family: system-ui, sans-serif; fill: var(--ink); }
+.note { font-size: 15px; color: var(--muted); border-left: 3px solid var(--line); padding-left: 14px; margin: 0 0 16px; }
+nav { font-size: 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 14px 18px; margin: 28px 0 0; }
+nav ol { margin: 0; columns: 2; column-gap: 28px; }
+@media (max-width: 600px) { nav ol { columns: 1; } body { font-size: 16px; } }
+</style>
+</head>
+<body>
+<main>
+
+<div class="kicker">Tanulmány · rendszerprogramozás</div>
+<h1>Saját kernel Aurela nyelven, vagy Aurela-programok a Linux kernelbe?</h1>
+<p class="lead">Melyik út éri meg: nulláról írt kernel, vagy egy meglévő kernelbe tölthető biztonsági és gyorsító programok?</p>
+<p class="meta">2026. november 10. · Aurela 2.0.0 (nxcc háttér) · vizsgált gép: Linux 7.2.8-nyufo, x86-64</p>
+
+<div class="verdict">
+  <strong class="big">Rövid válasz: a kernelbe tölthető programok érik meg, eBPF-en keresztül.</strong>
+  <p>Egy saját kernel évekig semmit nem ad hozzá a napi géped biztonságához vagy sebességéhez, és előbb a nyelvet kellene alapjaiban átalakítani hozzá. Az eBPF-út ezzel szemben már ma félig nyitva van: az Aurela-fordító a skalár függvényekből futtatókörnyezet nélküli LLVM IR-t ad, és ezt a gépeden lévő <code>llc</code> változtatás nélkül BPF-bájtkódra fordítja (a kísérlet lejjebb látható). A kerneled minden szükséges kapcsolóval fordult.</p>
+  <p>Saját kernelt csak tanulási célból, mellékágként érdemes írni, és csak azután, hogy a nyelvnek lett „önálló” (libc nélküli) fordítási módja.</p>
+</div>
+
+<nav>
+<ol>
+  <li><a href="#ma">Mit tud ma az Aurela?</a></li>
+  <li><a href="#utak">A három út</a></li>
+  <li><a href="#a">A) Saját kernel</a></li>
+  <li><a href="#b">B) Linux kernelmodul</a></li>
+  <li><a href="#c">C) eBPF-programok</a></li>
+  <li><a href="#kiserlet">Kísérlet: Aurela → BPF</a></li>
+  <li><a href="#osszevetes">Összevetés</a></li>
+  <li><a href="#terv">Javasolt ütemterv</a></li>
+  <li><a href="#megis">Mikor mégis saját kernel?</a></li>
+  <li><a href="#nyitott">Nyitott kérdések</a></li>
+</ol>
+</nav>
+
+<h2 id="ma">1. Mit tud ma az Aurela, kernel-szemmel?</h2>
+<p>A döntést a nyelv mostani állapota határozza meg, ezért először ezt mértem fel a telepített fordítón és a forrásán (<code>53-aurela-programnyelv</code>).</p>
+
+<div class="tablewrap">
+<table>
+<tr><th>Terület</th><th>Mostani állapot</th><th>Kernelben</th></tr>
+<tr><td>Futtatókörnyezet</td><td><code>aurela_rt.c</code>, 2187 sor; 18 libc-fejlécet használ (<code>stdio</code>, <code>stdlib</code>, <code>pthread</code>, <code>ucontext</code>, <code>dlfcn</code>, <code>sys/mman</code>…)</td><td><span class="tag b">nem használható</span> kernelben nincs libc</td></tr>
+<tr><td>Memória</td><td>ARC + copy-on-write, minden lista, string, rekord és closure a heapen; <code>malloc</code>-ra épül</td><td><span class="tag b">gond</span> rejtett foglalás megszakításkezelőben tilos</td></tr>
+<tr><td>Párhuzamosság</td><td>feladatok szálkészleten (<code>pthread</code>), egy közös állapotzár a modulváltozókra</td><td><span class="tag b">gond</span> nincs megszakítás-biztos zár, nincs CPU-nkénti állapot</td></tr>
+<tr><td>Típusok</td><td>csak <code>int</code> (64 bit), <code>float</code>, <code>bool</code>, <code>string</code>, lista, szótár, rekord</td><td><span class="tag b">hiányzik</span> u8/u16/u32, mutató, kötött elrendezésű struktúra</td></tr>
+<tr><td>Hardverelérés</td><td>nincs nyers mutató, nincs inline assembly, nincs külső (C) függvény deklarálása</td><td><span class="tag b">hiányzik</span> MMIO, portok, regiszterek, megszakítási belépési pontok</td></tr>
+<tr><td>Hibák</td><td>határsértés és hiányzó kulcs: üzenet, majd kilépés 1-es kóddal</td><td><span class="tag w">átírandó</span> kernelben ez pánik vagy hibakód</td></tr>
+<tr><td>Skalár függvények</td><td>csak <code>int</code>/<code>bool</code>-lal dolgozó függvény IR-je egyetlen futtatókörnyezeti hívást sem tartalmaz</td><td><span class="tag g">kész alap</span> ez pontosan az, amit az eBPF kér</td></tr>
+<tr><td>Korlátozott részhalmaz más célra</td><td>a GPU-háttér (<code>gpu.rs</code>) már ellenőriz egy szűkített nyelvet, és SPIR-V-re fordítja</td><td><span class="tag g">kész minta</span> egy BPF-háttér ugyanígy épülhet fel</td></tr>
+<tr><td><code>bit</code> modul</td><td>bitműveletek közvetlen gépi utasításokra fordulnak</td><td><span class="tag g">jó</span> csomagfejlécek és jelzőbitek kezeléséhez</td></tr>
+</table>
+</div>
+
+<p>Összegezve: az Aurela ma magas szintű, felügyelt memóriájú alkalmazásnyelv. A teljes nyelv nem vihető kernelbe, a skalár magja viszont igen, és a fordítóban már van rá bevált szerkezet.</p>
+
+<h2 id="utak">2. A három út</h2>
+<figure>
+<svg viewBox="0 0 820 300" role="img" aria-label="A három út: saját kernel, kernelmodul, eBPF">
+  <g fill="none" stroke="currentColor" stroke-opacity=".35" stroke-width="1.2">
+    <rect x="10" y="20" width="250" height="260" rx="10"/>
+    <rect x="285" y="20" width="250" height="260" rx="10"/>
+    <rect x="560" y="20" width="250" height="260" rx="10"/>
+  </g>
+  <g font-size="15" font-weight="700">
+    <text x="26" y="48">A) Saját kernel</text>
+    <text x="301" y="48">B) Kernelmodul (.ko)</text>
+    <text x="576" y="48">C) eBPF-programok</text>
+  </g>
+  <g font-size="12.5">
+    <rect x="26" y="66" width="218" height="34" rx="5" fill="var(--bad-bg)"/><text x="36" y="88">alkalmazások (nincsenek)</text>
+    <rect x="26" y="108" width="218" height="120" rx="5" fill="var(--warn-bg)"/><text x="36" y="130">Aurela-kernel: mindent te írsz</text>
+    <text x="36" y="150" opacity=".75">boot, memória, ütemező,</text>
+    <text x="36" y="168" opacity=".75">meghajtók, fájlrendszer,</text>
+    <text x="36" y="186" opacity=".75">hálózat, rendszerhívások</text>
+    <rect x="26" y="236" width="218" height="30" rx="5" fill="var(--code-bg)"/><text x="36" y="256">hardver / QEMU</text>
+
+    <rect x="301" y="66" width="218" height="34" rx="5" fill="var(--good-bg)"/><text x="311" y="88">a teljes mostani rendszered</text>
+    <rect x="301" y="108" width="218" height="120" rx="5" fill="var(--code-bg)"/><text x="311" y="130">Linux kernel</text>
+    <rect x="315" y="144" width="190" height="70" rx="5" fill="var(--warn-bg)"/><text x="325" y="166">Aurela-modul, ring 0</text>
+    <text x="325" y="186" opacity=".75">teljes jog, nincs védőháló,</text>
+    <text x="325" y="203" opacity=".75">hiba = kernelpánik</text>
+    <rect x="301" y="236" width="218" height="30" rx="5" fill="var(--code-bg)"/><text x="311" y="256">hardver</text>
+
+    <rect x="576" y="66" width="218" height="34" rx="5" fill="var(--good-bg)"/><text x="586" y="88">Aurela-vezérlő (tanul, dönt)</text>
+    <rect x="576" y="108" width="218" height="120" rx="5" fill="var(--code-bg)"/><text x="586" y="130">Linux kernel</text>
+    <rect x="590" y="144" width="190" height="70" rx="5" fill="var(--good-bg)"/><text x="600" y="166">Aurela → BPF-bájtkód</text>
+    <text x="600" y="186" opacity=".75">az ellenőrző (verifier) csak</text>
+    <text x="600" y="203" opacity=".75">bizonyítottan biztosat enged</text>
+    <rect x="576" y="236" width="218" height="30" rx="5" fill="var(--code-bg)"/><text x="586" y="256">hardver</text>
+  </g>
+</svg>
+<figcaption>A sárga rész az, amit Aurelában kellene megírni és karbantartani; a zöld az, ami készen van vagy védett.</figcaption>
+</figure>
+
+<h2 id="a">3. A) Saját kernel Aurelában</h2>
+<h3>Mit kellene előbb a nyelvbe építeni?</h3>
+<ol>
+  <li><strong>Önálló (freestanding) fordítási mód</strong>: libc nélküli futtatókörnyezet, saját memóriafoglalóval. A 2187 soros C-futtatókörnyezet nagy részét újra kell írni.</li>
+  <li><strong>Alacsony szintű típusok</strong>: fix szélességű előjel nélküli egészek, nyers mutató, kötött elrendezésű rekord, <code>volatile</code> olvasás és írás.</li>
+  <li><strong>Assembly-kapcsolat</strong>: inline assembly vagy külső szimbólumok, hívási konvenciók megadása, megszakításkezelő függvények.</li>
+  <li><strong>Foglalásmentes részhalmaz</strong>: megszakításkezelőben a copy-on-write egy ártatlan értékadásnál is foglalhat, ezt a fordítónak tiltania kell.</li>
+  <li><strong>Új párhuzamossági modell</strong>: az egyetlen közös állapotzár helyett megszakítástiltó zárak és CPU-nkénti adatok.</li>
+</ol>
+<p>Ez lényegében egy második nyelv az Aurelán belül. Ugyanebbe az irányba ment a Rust is a <code>no_std</code> és az <code>unsafe</code> világával, csak ott ez a tervezés első napjától cél volt.</p>
+
+<h3>Mit kapsz a végén?</h3>
+<p>Reálisan: egy QEMU-ban induló kernelt, amely soros konzolra ír, kezeli a megszakításokat, lapoz, és néhány feladatot ütemez. Ez szép eredmény, és sokat érlelne a nyelven. A napi gépeden viszont nem fut majd, mert ahhoz NVMe-, USB-, GPU- és Wi-Fi-meghajtó, fájlrendszer, hálózati verem és egy egész felhasználói tér kell. Ezt egy ember nem pótolja: a Redox OS több mint tíz éve épül közösségi munkával, és ma is korlátozott a hardvertámogatása.</p>
+<p>A tanulmány kérdése szempontjából a döntő: egy ilyen kernel <strong>nem tesz biztonságosabbá és nem gyorsít semmit</strong> azon a gépen, amelyet valóban használsz.</p>
+
+<h2 id="b">4. B) Linux kernelmodul Aurelában</h2>
+<p>A modul a meglévő kernelben fut, tehát azonnal hasznos lehet. Ilyened C-ben már van (<code>11-kernel-custom/05-ontanulo-tuzfal/onfw.c</code>). Aurelában a gondok:</p>
+<ul>
+  <li>A kernel belső C API-ja makrókból, inline függvényekből és verziónként változó struktúrákból áll. Ezt egy külső függvényt deklarálni sem tudó nyelvből csak kézzel írt C-burkon át lehet elérni; a Rust for Linux projekt évek óta ezen dolgozik.</li>
+  <li>Ugyanúgy kell hozzá az önálló mód, mint az A) úthoz.</li>
+  <li>Nincs védőháló: egy határsértés vagy egy rossz helyen történő foglalás az egész gépet megállítja. Az Aurela mostani hibakezelése (kiírás és kilépés) ring 0-ban nem értelmezhető.</li>
+  <li>Minden kernelfrissítés után újra kell fordítani, és a burkot igazítani.</li>
+</ul>
+<p>Járható, de a C) út ugyanazt a hasznot kisebb kockázattal és kevesebb nyelvi munkával adja. Modulra csak ott van szükség, ahol az eBPF nem ér el (például új eszközmeghajtó).</p>
+
+<h2 id="c">5. C) eBPF-programok Aurelából</h2>
+<p>Az eBPF a Linux beépített, ellenőrzött virtuális gépe: a betöltött programról az ellenőrző bizonyítja, hogy véget ér és nem nyúl tiltott memóriához, utána a JIT natív kódra fordítja. A kerneled mindent tud, ami kell:</p>
+<pre><code>CONFIG_BPF_SYSCALL=y   CONFIG_BPF_JIT=y        CONFIG_DEBUG_INFO_BTF=y
+CONFIG_BPF_LSM=y       CONFIG_SCHED_CLASS_EXT=y CONFIG_XDP_SOCKETS=y
+CONFIG_LSM="landlock,lockdown,yama,integrity,bpf"</code></pre>
+<p>A <code>bpftool</code> és a BPF-célt ismerő <code>llc</code> is telepítve van.</p>
+
+<h3>Miért illik az Aurelához?</h3>
+<div class="tablewrap">
+<table>
+<tr><th>eBPF-követelmény</th><th>Aurela</th></tr>
+<tr><td>nincs heap, 512 bájt verem</td><td>a skalár függvények ma sem foglalnak</td></tr>
+<tr><td>64 bites regiszterek</td><td>az <code>int</code> pontosan 64 bites</td></tr>
+<tr><td>korlátos ciklusok</td><td><code>for i in 0..n</code> konstans határral közvetlenül megfelel</td></tr>
+<tr><td>kulcs–érték táblák (map) a kernel és a felhasználói tér között</td><td>a <code>{K: V}</code> szótár szintaxisa természetesen leképezhető rájuk</td></tr>
+<tr><td>szűkített nyelv fordítási idejű ellenőrzéssel</td><td>a GPU-háttér már így működik, okot megnevező hibaüzenettel</td></tr>
+<tr><td>nincs lebegőpontos számítás</td><td><span class="tag w">korlát</span> a tanulás (logisztikus regresszió) a felhasználói térben marad</td></tr>
+</table>
+</div>
+
+<h3>Mire lenne jó nálad?</h3>
+<ul>
+  <li><strong>Tűzfal-adatsík (XDP / tc)</strong>: az Aurela tűzfal ma <code>nftables</code>-t hív és a forgalmat körönként mintavételezi. XDP-ben a tiltott IP-k csomagjai már a hálókártya meghajtójánál eldobódnak, a számlálók pedig csomagonként pontosak.</li>
+  <li><strong>Biztonsági horgok (BPF LSM)</strong>: az „SSH × fájlváltozás” figyelés lekérdezés helyett eseményvezérelt lehet. A kernel szól, amikor valaki megnyitja írásra az <code>authorized_keys</code> fájlt, és akár meg is tagadhatja.</li>
+  <li><strong>Megfigyelés (tracepoint, kprobe)</strong>: folyamatindítás, kapcsolódás, fájlműveletek gyűrűpufferen át a vezérlőnek, a „rejtett folyamat” jellemző helyett tényleges azonosítással.</li>
+  <li><strong>Gyorsítás (sched_ext)</strong>: saját ütemezési szabályok BPF-ben, például a forex-programjaid előnyben részesítése. Ez a legnehezebb a négy közül.</li>
+</ul>
+
+<figure>
+<svg viewBox="0 0 820 250" role="img" aria-label="Hibrid felépítés: Aurela-vezérlő a felhasználói térben, BPF-programok a kernelben, köztük map-ek">
+  <defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="currentColor"/></marker></defs>
+  <line x1="10" y1="118" x2="810" y2="118" stroke="currentColor" stroke-opacity=".4" stroke-dasharray="5 5"/>
+  <g font-size="12" opacity=".7"><text x="14" y="110">felhasználói tér</text><text x="14" y="134">kernel</text></g>
+  <rect x="180" y="16" width="460" height="74" rx="8" fill="var(--good-bg)"/>
+  <text x="196" y="40" font-size="14" font-weight="700">Aurela-vezérlő (a teljes nyelv)</text>
+  <text x="196" y="60" font-size="12.5">tanulás lebegőpontosan, riasztások, állapot mentése,</text>
+  <text x="196" y="78" font-size="12.5">súlyok fixpontosra váltása, szabályok kiírása</text>
+  <rect x="330" y="140" width="160" height="44" rx="8" fill="var(--code-bg)" stroke="currentColor" stroke-opacity=".35"/>
+  <text x="410" y="159" font-size="13" font-weight="700" text-anchor="middle">map-ek, gyűrűpuffer</text>
+  <text x="410" y="176" font-size="11.5" text-anchor="middle">szabályok le, események fel</text>
+  <g stroke="currentColor" stroke-width="1.4" fill="none">
+    <line x1="380" y1="92" x2="380" y2="138" marker-end="url(#ar)"/>
+    <line x1="440" y1="138" x2="440" y2="92" marker-end="url(#ar)"/>
+    <line x1="330" y1="170" x2="252" y2="196" marker-end="url(#ar)" marker-start="url(#ar)"/>
+    <line x1="410" y1="184" x2="410" y2="196" marker-end="url(#ar)" marker-start="url(#ar)"/>
+    <line x1="490" y1="170" x2="568" y2="196" marker-end="url(#ar)" marker-start="url(#ar)"/>
+  </g>
+  <g font-size="12.5">
+    <rect x="130" y="198" width="170" height="42" rx="8" fill="var(--warn-bg)"/><text x="215" y="216" text-anchor="middle" font-weight="700">XDP / tc</text><text x="215" y="232" text-anchor="middle">csomagszűrés</text>
+    <rect x="325" y="198" width="170" height="42" rx="8" fill="var(--warn-bg)"/><text x="410" y="216" text-anchor="middle" font-weight="700">LSM-horgok</text><text x="410" y="232" text-anchor="middle">fájl, exec, socket</text>
+    <rect x="520" y="198" width="170" height="42" rx="8" fill="var(--warn-bg)"/><text x="605" y="216" text-anchor="middle" font-weight="700">tracepoint / sched_ext</text><text x="605" y="232" text-anchor="middle">megfigyelés, ütemezés</text>
+  </g>
+</svg>
+<figcaption>A javasolt felépítés. A sárga programok az Aurela skalár részhalmazában íródnak; a nehéz logika a zöld vezérlőben marad, ahol a teljes nyelv elérhető.</figcaption>
+</figure>
+
+<h2 id="kiserlet">6. Kísérlet: Aurela-függvény BPF-bájtkódként</h2>
+<p>Hogy ez ne csak elmélet legyen, kipróbáltam a mostani, módosítatlan 2.0.0-s fordítóval. A forrás:</p>
+<pre><code>use bit
+
+fn szur(port: int, flags: int) -> int
+    if port == 22 and bit.es(flags, 2) != 0
+        return 1
+    return 0</code></pre>
+<p>Az <code>aurela ir</code> kimenetéből kivágtam a függvényt (egyetlen <code>aur_*</code> hívás sincs benne), majd <code>opt -O2</code> és <code>llc -march=bpf -mcpu=v3</code> következett. Az eredmény egy érvényes <code>elf64-bpf</code> objektum, hét utasítással:</p>
+<pre><code>&lt;aur.main.szur&gt;:
+   0:  w0 = 0x1
+   1:  if r1 == 0x16 goto +0x1
+   2:  w0 = 0x0
+   3:  r2 &amp;= 0x2
+   4:  r2 &gt;&gt;= 0x1
+   5:  w0 &amp;= w2
+   6:  exit</code></pre>
+<p class="note">Amit ez bizonyít: a kódgenerálás a skalár részhalmazra már BPF-kompatibilis. Amit nem: ez még nem betölthető program. Hiányzik a szekciónév, a licenc, a kontextus (csomag) elérése és a map-ek; a kernel ellenőrzőjén sem futtattam át. Ezek a hiányok adják az ütemterv első két lépését.</p>
+
+<h2 id="osszevetes">7. Összevetés</h2>
+<div class="tablewrap">
+<table>
+<tr><th>Szempont</th><th>A) Saját kernel</th><th>B) Kernelmodul</th><th>C) eBPF</th></tr>
+<tr><td>Haszon a napi gépen</td><td><span class="tag b">nincs</span></td><td><span class="tag g">van</span></td><td><span class="tag g">van</span></td></tr>
+<tr><td>Szükséges nyelvi munka</td><td><span class="tag b">nagyon sok</span> gyakorlatilag egy második nyelv</td><td><span class="tag b">sok</span> önálló mód + C-kapcsolat</td><td><span class="tag g">kevés</span> új háttér a GPU mintájára</td></tr>
+<tr><td>Első működő eredmény<sup>*</sup></td><td class="num">hónapok (QEMU, „hello”)</td><td class="num">hónapok</td><td class="num">1–3 hét</td></tr>
+<tr><td>Hiba következménye</td><td>a játék-kernel áll meg</td><td><span class="tag b">a géped fagy le</span></td><td><span class="tag g">a betöltés elutasítva</span></td></tr>
+<tr><td>Karbantartás</td><td>minden a tiéd, örökre</td><td>minden kernelverzióhoz igazítani</td><td>CO-RE: verziók között hordozható</td></tr>
+<tr><td>A teljes Aurela használható?</td><td>nem (foglalásmentes rész kell)</td><td>nem</td><td>a kernelben nem, a vezérlőben igen</td></tr>
+<tr><td>Teljesítmény</td><td>nem mérhető össze</td><td>natív</td><td>JIT, közel natív; XDP a leggyorsabb szűrési pont</td></tr>
+<tr><td>Tanulási érték</td><td><span class="tag g">a legnagyobb</span></td><td>közepes</td><td>közepes–nagy</td></tr>
+<tr><td>A nyelvet mennyire viszi előre?</td><td>nagyon, de más irányba</td><td>közepesen</td><td>jól: újabb fordítási cél, a mostani tervbe illik</td></tr>
+</table>
+</div>
+<p class="note"><sup>*</sup> Az időtartamok saját, durva becslések egyfős munkára; nem mérésen alapulnak.</p>
+
+<h2 id="terv">8. Javasolt ütemterv</h2>
+<ol>
+  <li><strong>Kézi csővezeték, nyelvmódosítás nélkül.</strong> Rövid C-burok adja a szekciót, a licencet, a map-eket és a csomag határellenőrzött olvasását; a döntési függvény Aurelából jön LLVM IR-ként, a kettőt <code>llvm-link</code> fűzi össze. Cél: egy XDP-program, amely egy map-ben tárolt IP-listát dob el, és átmegy az ellenőrzőn.</li>
+  <li><strong><code>aurela build --cel bpf</code>.</strong> Új háttér a <code>gpu.rs</code> mintájára: részhalmaz-ellenőrzés (csak <code>int</code>/<code>bool</code>, nincs <code>float</code>, nincs rekurzió, korlátos ciklus), szekció- és licencmegadás, közvetlen <code>.bpf.o</code> kimenet.</li>
+  <li><strong>Map-ek és kontextus a nyelvben.</strong> Modulszintű szótár → BPF map; beépített modul a csomagmezőkhöz és a segédfüggvényekhez. Ugyanazt a map-et a vezérlő oldalról is el kell érni.</li>
+  <li><strong>Az Aurela tűzfal adatsíkja XDP-re.</strong> A tanuló rész változatlan marad, a tiltás és a számlálás a kernelbe kerül. Az <code>nftables</code> maradjon tartalék útvonal.</li>
+  <li><strong>LSM-horgok</strong> az SSH × fájlváltozás figyeléshez, először csak megfigyelő módban.</li>
+  <li><strong>sched_ext</strong>, ha a gyorsítás is cél. Ez a legösszetettebb, a végére való.</li>
+</ol>
+<p>A betöltéshez kezdetben nem kell külső függvényhívás a nyelvbe: a vezérlő a <code>rendszer.futtat("bpftool", …)</code> hívással ma is tud programot betölteni és map-et írni. Közvetlen <code>bpf()</code> rendszerhívás később jöhet.</p>
+
+<h2 id="megis">9. Mikor érdemes mégis saját kernelt írni?</h2>
+<ul>
+  <li>Ha a cél maga a tanulás, vagy annak megmutatása, hogy az Aurela rendszerszintű nyelv is tud lenni.</li>
+  <li>Ha egycélú, virtuális gépben futó rendszert akarsz (unikernel), ahol elég a virtio-meghajtó, és nincs szükség általános hardvertámogatásra.</li>
+</ul>
+<p>Ebben az esetben is az önálló fordítási mód az első lépés. Az nem vész kárba: a B) úthoz is kell, és a beágyazott célok felé is megnyitja a nyelvet. Indulásnak a Limine vagy az UEFI rendszerbetöltő és a QEMU soros konzolja elég.</p>
+
+<h2 id="nyitott">10. Kockázatok és nyitott kérdések</h2>
+<ul>
+  <li><strong>Az ellenőrző szigorú.</strong> Minden csomagolvasás előtt bizonyítható határellenőrzés kell, és a kód alakja is számít. A fordítónak úgy kell kódot adnia, hogy az ellenőrző követni tudja; ez iterációt igényel majd.</li>
+  <li><strong>BTF.</strong> A modern betöltők a map-ek leírásához BTF típusinformációt várnak, az Aurela pedig ma nem ad hibakeresési információt. Az első lépésben a C-burok hozza a BTF-et; hosszabb távon a fordítónak kell előállítania.</li>
+  <li><strong>Nincs lebegőpont a kernelben.</strong> A tanult súlyokat fixpontos egészre kell váltani, vagy a döntést előre kiszámolt táblába tenni. A kernelbeli döntés így egyszerűbb lesz a vezérlőénél.</li>
+  <li><strong>Jogosultság.</strong> A betöltéshez root vagy <code>CAP_BPF</code> kell; egy hibás LSM-program, amely mindent megtagad, kizárhat a gépből. Az LSM-horgokat előbb megfigyelő módban kell futtatni.</li>
+  <li><strong>Nulla osztó.</strong> A nyelvleírás szerint az egész osztás nullával ma processzorhibát vált ki; a BPF-ben ez máshogy viselkedik. A BPF-háttér előtt érdemes eldönteni a nyelvi szabályt.</li>
+</ul>
+
+<div class="verdict">
+  <strong class="big">Javaslat</strong>
+  <p>A fő irány a C) út legyen, hibrid felépítésben: a teljes Aurela a felhasználói térben tanul és vezérel, a skalár részhalmaza pedig BPF-ként fut a kernelben. Ez a legkevesebb nyelvi munkával ad valódi biztonsági és sebességbeli hasznot, a hibáit a kernel ellenőrzője fogja meg, és közvetlenül a meglévő Aurela tűzfalra épül.</p>
+  <p>A saját kernel maradjon későbbi, tanulási célú mellékág, az önálló fordítási mód elkészülte után.</p>
+</div>
+
+</main>
+</body>
+</html>

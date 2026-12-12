@@ -1,0 +1,35 @@
+# Csatornák: korlátos sor a feladatok között; kuld / fogad feladatot ad, a for végigolvassa.
+use ido
+
+async fn termelo(cs: Csatorna[int], n: int)
+    for i in 0..n
+        await cs.kuld(i * i)
+    cs.lezar()
+
+test "termelő és fogyasztó, teli csatornával"
+    cs := csatorna[int](2)
+    t := termelo(cs, 10)
+    osszeg := 0
+    for x in cs
+        osszeg = osszeg + x
+    await t
+    assert osszeg == 285
+
+test "lezárás és hibaérték"
+    s: Csatorna[string] = csatorna(1)
+    await s.kuld("a")
+    s.lezar()
+    assert try await s.fogad() == "a"
+    uz := await s.fogad() else e => e
+    assert uz == "a csatorna lezárult"
+
+test "várakozó fogadó és hossz"
+    cs := csatorna[float](4)
+    v := cs.fogad()
+    ido.utana(10) () =>
+        cs.kuld(1.5)
+    x := try await v
+    assert x == 1.5
+    await cs.kuld(2.5)
+    await cs.kuld(3.5)
+    assert cs.hossz() == 2

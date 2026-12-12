@@ -1,0 +1,74 @@
+# Összetett hibatípusok: T!E, ahol a hiba egy felsorolt típus.
+enum PortHiba
+    NemSzam(szoveg: string)
+    Tartomanyon(szam: int)
+
+enum OlvasHiba
+    Port(PortHiba)
+    Hianyzik
+
+fn port(s: string) -> int!PortHiba
+    n := s.egesz() else =>
+        return hiba(PortHiba.NemSzam(s))
+    if n < 1 or n > 65535
+        return hiba(PortHiba.Tartomanyon(n))
+    return n
+
+fn ket_port(a: string, b: string) -> int!PortHiba
+    x := try port(a)
+    y := try port(b)
+    return x + y
+
+fn beallitas(s: string) -> int!OlvasHiba
+    if s == ""
+        return hiba(OlvasHiba.Hianyzik)
+    p := port(s) else e =>
+        return hiba(OlvasHiba.Port(e))
+    return p
+
+fn ellenoriz(n: int) -> !PortHiba
+    if n == 0
+        return hiba(PortHiba.Tartomanyon(0))
+
+fn leiras(e: PortHiba) -> string
+    match e
+        NemSzam(s) => return "nem szám: " + s
+        Tartomanyon(n) => return "tartományon kívül: " + string(n)
+
+test "sikeres érték és match a hibán"
+    p := port("8080") else => 0
+    assert p == 8080
+    uzenet := ""
+    port("x") else e =>
+        uzenet = leiras(e)
+    assert uzenet == "nem szám: x"
+    port("70000") else e =>
+        uzenet = leiras(e)
+    assert uzenet == "tartományon kívül: 70000"
+
+test "try továbbadja az azonos típusú hibát"
+    v := ket_port("1", "2") else => -1
+    assert v == 3
+    h: PortHiba = PortHiba.Tartomanyon(1)
+    ket_port("1", "abc") else e =>
+        h = e
+    assert h == PortHiba.NemSzam("abc")
+
+test "átalakítás másik hibatípusba"
+    b := ""
+    beallitas("") else e =>
+        b = string(e)
+    assert b == "Hianyzik"
+    beallitas("0") else e =>
+        b = string(e)
+    assert b == "Port(Tartomanyon(szam: 0))"
+    ok := beallitas("22") else => -1
+    assert ok == 22
+
+test "csak hibát adó függvény és kiírás"
+    jo := true
+    ellenoriz(0) else =>
+        jo = false
+    assert not jo
+    assert string(port("9")) == "ok(9)"
+    assert string(port("q")) == "hiba(NemSzam(szoveg: \"q\"))"

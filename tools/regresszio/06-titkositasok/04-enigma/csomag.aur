@@ -1,0 +1,126 @@
+module csomag
+use seged
+use kulcs
+use aes
+use sha256
+use enigma
+use atiras
+
+# A teljes pipe:
+#
+#   nyílt ──► betűk (szöveg: történelmi átírás | fájl: bájt → 2 betű)
+#         ──► Enigma M3/M4 (napi kulcs + véletlen üzenetkulcs) ──► AES-256-CTR + HMAC-SHA256
+#
+# A napi kulcs vagy kézi (kulcslap), vagy a jelszóból és a fájl sójából származik. Az AES- és a
+# HMAC-kulcs mindig a jelszóból jön.
+#
+# Fájlformátum:
+#   "ENX1" (4) | mód (1) | kulcsforrás (1: 0 jelszó, 1 kézi) | só (16) | IV (16)
+#   | AES-256-CTR(belső) | HMAC-SHA256 (32)
+# Belső:
+#   jelző hossza (1) | jelző (3–4 betű) | eredeti hossz (8) | SHA-256(eredeti) (32) | Enigma-betűk
+# A HMAC (encrypt-then-MAC) mindent hitelesít; a lenyomat azt ellenőrzi, hogy a kézi napi kulcs
+# is egyezett-e (rossz Enigma-beállítással a HMAC még átmegy, de a lenyomat már nem).
+
+pub const SO_HOSSZ = 16
+pub const IV_HOSSZ = 16
+const MAGIC: [int] = [0x45, 0x4E, 0x58, 0x31]   # "ENX1"
+pub const FEJ_HOSSZ = 38
+pub const MAC_HOSSZ = 32
+pub const MOD_SZOVEG = 0
+pub const MOD_FAJL = 1
+
+pub record Kulcsok
+    aes: aes.Aes
+    mac: [int]
+    napi: enigma.Beallitas
+
+pub record Eredmeny
+    bajtok: [int]
+    napi: enigma.Beallitas
+    jelzo: [int]
+    betuszam: int
+
+pub record Visszafejtett
+    adat: [int]            # fájl módban bájtok, szöveg módban betűk (0..25)
+    mod: int
+    napi: enigma.Beallitas
+    uzenetkulcs: [int]
+    kezi: bool
+
+# Jelszó + só → AES-, HMAC-kulcs, és (ha nincs kézi) a napi Enigma-kulcs, külön alkulcsokból.
+pub fn kulcsok(jelszo: [int], so: [int], kezi: enigma.Beallitas, van_kezi: bool) -> Kulcsok
+    fo := kulcs.szarmaztat(jelszo, so)
+    napi := kezi
+    if not van_kezi
+        napi = enigma.sorsol(kulcs.folyam(kulcs.alkulcs(fo, 3), enigma.SORSOL_BAJT), 4)
+    return Kulcsok(aes: aes.kulcs_beallit(kulcs.alkulcs(fo, 1)), mac: kulcs.alkulcs(fo, 2), napi: napi)
+
+# uk: az üzenetkulcs véletlen bájtjai (legalább 4).
+pub fn titkosit_kulccsal(adat: [int], mod: int, kezi: bool, k: Kulcsok, uk: [int], so: [int],
+                         iv: [int]) -> Eredmeny!
+    betuk := adat
+    if mod == MOD_FAJL
+        betuk = atiras.bajtokbol(adat)
+    uzenetkulcs: [int] = []
+    for i in 0..k.napi.modell
+        uzenetkulcs.push(uk[i] % 26)
+    r := try enigma.uzenet_titkosit(k.napi, uzenetkulcs, betuk)
+
+    belso: [int] = [len(r.jelzo)]
+    belso = seged.osszefuz(belso, r.jelzo)
+    belso = seged.hozzafuz_szam(belso, len(adat), 8)
+    belso = seged.osszefuz(belso, sha256.osszeg(adat))
+    belso = seged.osszefuz(belso, r.betuk)
+
+    ki := MAGIC
+    ki.push(mod)
+    ki.push(int(kezi))
+    ki = seged.osszefuz(ki, so)
+    ki = seged.osszefuz(ki, iv)
+    ki = seged.osszefuz(ki, aes.ctr(k.aes, iv, belso))
+    ki = seged.osszefuz(ki, kulcs.hmac(k.mac, ki))
+    return Eredmeny(bajtok: ki, napi: k.napi, jelzo: r.jelzo, betuszam: len(r.betuk))
+
+pub fn titkosit(adat: [int], mod: int, jelszo: [int], kezi: enigma.Beallitas, van_kezi: bool,
+                uk: [int], so: [int], iv: [int]) -> Eredmeny!
+    return try titkosit_kulccsal(adat, mod, van_kezi, kulcsok(jelszo, so, kezi, van_kezi), uk, so, iv)
+
+pub fn visszafejt(cs: [int], jelszo: [int], kezi_kulcs: enigma.Beallitas,
+                  van_kezi: bool) -> Visszafejtett!
+    if len(cs) < FEJ_HOSSZ + MAC_HOSSZ or cs.szelet(0, 4) != MAGIC
+        return hiba("ez nem ENX1 formátumú titkosított adat")
+    mod := cs[4]
+    kezi := cs[5] == 1
+    if mod != MOD_SZOVEG and mod != MOD_FAJL
+        return hiba("ismeretlen mód a fejlécben")
+    if kezi and not van_kezi
+        return hiba("ezt kézi napi kulccsal (kulcslappal) titkosították: add meg a rotorokat, "
+                    + "gyűrűket, dugókat és az alapállást (--rotorok … vagy a menü 1. pontja)")
+    so := cs.szelet(6, 6 + SO_HOSSZ)
+    iv := cs.szelet(6 + SO_HOSSZ, FEJ_HOSSZ)
+    k := kulcsok(jelszo, so, kezi_kulcs, kezi)
+    torzs := cs.szelet(0, len(cs) - MAC_HOSSZ)
+    if kulcs.hmac(k.mac, torzs) != cs.szelet(len(cs) - MAC_HOSSZ, len(cs))
+        return hiba("a HMAC nem egyezik: hibás jelszó vagy sérült fájl")
+
+    belso := aes.ctr(k.aes, iv, cs.szelet(FEJ_HOSSZ, len(cs) - MAC_HOSSZ))
+    jn := belso[0]
+    if jn != k.napi.modell or len(belso) < 1 + jn + 8 + 32
+        return hiba("a jelző nem illik a géphez (M3 helyett M4 vagy fordítva?)")
+    jelzo := belso.szelet(1, 1 + jn)
+    hossz := seged.szam(belso, 1 + jn, 8)
+    lenyomat := belso.szelet(9 + jn, 41 + jn)
+    betuk := belso.szelet(41 + jn, len(belso))
+    for x in seged.osszefuz(jelzo, betuk)
+        if x > 25
+            return hiba("sérült belső csomag")
+    uk := try enigma.uzenetkulcs_ki(k.napi, jelzo)
+    nyilt := try enigma.uzenet_visszafejt(k.napi, jelzo, betuk)
+    adat := nyilt
+    if mod == MOD_FAJL
+        adat = atiras.bajtokka(nyilt) else => [-1]
+    if len(adat) != hossz or sha256.osszeg(adat) != lenyomat
+        return hiba("az AES-réteg rendben, de az Enigma napi kulcsa nem egyezik "
+                    + "(rotorok, gyűrűk, dugók vagy alapállás)")
+    return Visszafejtett(adat: adat, mod: mod, napi: k.napi, uzenetkulcs: uk, kezi: kezi)

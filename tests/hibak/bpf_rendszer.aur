@@ -1,0 +1,9 @@
+# hiba: 6:29: a(z) 'szur' BPF-programban nem használható: a(z) 'math.veletlen_egesz' beépített függvény
+use bpf
+use math
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    n := math.veletlen_egesz(1, 6)
+    return bpf.ATENGED
+fn main()
+    x := 1

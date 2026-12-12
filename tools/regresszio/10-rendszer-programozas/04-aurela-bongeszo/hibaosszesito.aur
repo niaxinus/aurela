@@ -1,0 +1,122 @@
+module hibaosszesito
+
+# A hibanapló összesítése: a bejegyzések forrás + hely szerint csoportosítva,
+# gyakoriság szerint rendezve, ismert hibáknál magyarázattal és javaslattal.
+# A napló sorai: idő TAB szint TAB forrás TAB hely TAB üzenet
+
+record Csoport
+    szint: string
+    forras: string
+    hely: string
+    db: int
+    elso: string
+    utolso: string
+    minta: string
+
+pub fn html(naplo: string, naplo_ut: string, kapcsolok_ut: string) -> string
+    csoportok: [Csoport] = []
+    index: {string: int} = {}
+    munkamenetek := 0
+    for sor in naplo.darabol("\n")
+        m := sor.darabol("\t")
+        if len(m) < 5
+            continue
+        if m[2] == "hej" and m[4].kezdodik("=== munkamenet indul")
+            munkamenetek = munkamenetek + 1
+        if m[1] == "INFO" or m[1] == "DEBUG"
+            continue
+        kulcs := m[2] + "\t" + m[3]
+        if m[3] == ""
+            kulcs = m[2] + "\t" + m[4].szelet(0, 80)
+        db := 1
+        if m[1] == "ISMETLES"
+            db = (m[4].szelet(1, len(m[4])).darabol("")[0]).egesz() else => 0
+        if index.van(kulcs)
+            i := index[kulcs]
+            cs := csoportok[i]
+            cs.db = cs.db + db
+            cs.utolso = m[0]
+            csoportok[i] = cs
+        elif m[1] != "ISMETLES"
+            index[kulcs] = len(csoportok)
+            csoportok.push(Csoport(szint: m[1], forras: m[2], hely: m[3], db: db, elso: m[0], utolso: m[0], minta: tiszta(m[4])))
+    rendezett := rendez(csoportok)
+
+    r: [string] = []
+    r.push("<!doctype html><html lang=\"hu\"><head><meta charset=\"utf-8\"><title>Hibaösszesítő</title>")
+    r.push("<style>body{font-family:sans-serif;max-width:1100px;margin:2em auto;padding:0 1em;color:#222;background:#fafafa}")
+    r.push("h1{font-weight:300}code{font-size:.85em;word-break:break-all}.kartya{background:#fff;border:1px solid #ddd;border-left:5px solid #999;border-radius:6px;padding:.8em 1em;margin:.8em 0}")
+    r.push(".HIBA,.VEGZETES{border-left-color:#c01c28}.FIGYELMEZTETES{border-left-color:#e5a50a}.STDERR{border-left-color:#888}")
+    r.push(".fej{display:flex;gap:1em;align-items:baseline;flex-wrap:wrap}.db{font-size:1.4em;font-weight:600;min-width:3em}.szint{font-size:.8em;color:#666}")
+    r.push(".minta{color:#444;margin:.4em 0;font-family:monospace;font-size:.85em;white-space:pre-wrap;word-break:break-word}.ido{color:#999;font-size:.8em}")
+    r.push(".javaslat{background:#eef5ff;border-radius:4px;padding:.5em .7em;margin-top:.5em;font-size:.9em}")
+    r.push("@media(prefers-color-scheme:dark){body{background:#1e1e1e;color:#ddd}.kartya{background:#262626;border-color:#3a3a3a}.minta{color:#bbb}.javaslat{background:#1d2b3d}.szint{color:#aaa}}</style>")
+    r.push("</head><body><h1>Hibaösszesítő</h1>")
+    r.push("<p>" + string(len(rendezett)) + " különböző hibaforrás, " + string(munkamenetek) + " munkamenet. Napló: <code>" + esc(naplo_ut) + "</code><br>")
+    r.push("Chromium-kapcsolók: <code>" + esc(kapcsolok_ut) + "</code> (Eszközök menü; újraindítás után hat)</p>")
+    if len(rendezett) == 0
+        r.push("<p>Nincs hiba a naplóban. 🎉</p>")
+    for cs in rendezett
+        r.push("<div class=\"kartya " + esc(cs.szint) + "\"><div class=\"fej\"><span class=\"db\">" + string(cs.db) + "×</span>")
+        r.push("<span class=\"szint\">" + esc(cs.szint) + " · " + esc(cs.forras) + "</span><code>" + esc(cs.hely) + "</code></div>")
+        r.push("<div class=\"minta\">" + esc(cs.minta) + "</div>")
+        r.push("<div class=\"ido\">első: " + esc(cs.elso) + " · utolsó: " + esc(cs.utolso) + "</div>")
+        j := javaslat(cs)
+        if j != ""
+            r.push("<div class=\"javaslat\">💡 " + j + "</div>")
+        r.push("</div>")
+    r.push("</body></html>")
+    return r.osszefuz("\n")
+
+# Ismert hibák magyarázata és teendője.
+fn javaslat(cs: Csoport) -> string
+    h := (cs.hely + " " + cs.minta).kisbetus()
+    if h.tartalmaz("vaapi") or h.tartalmaz("vacreatesurfaces") or h.tartalmaz("va error")
+        return "Hardveres videódekódolás (VA-API): a GPU-meghajtó nem tudott videófelületet foglalni. A Chromium ilyenkor szoftveres dekódolásra vált, a videó ettől még lejátszódik. Ha zavar, vagy akadozik a videó, írd a Chromium-kapcsolók közé: <code>--disable-accelerated-video-decode</code>"
+    if h.tartalmaz("skSurface".kisbetus()) or h.tartalmaz("context lost") or h.tartalmaz("gpu/command_buffer") or h.tartalmaz("shared_image") or h.tartalmaz("display_embedder") or h.tartalmaz("failed to make current") or h.tartalmaz("skia")
+        return "GPU-gyorsítás: a grafikus környezet elveszett vagy nem jött létre. Ártalmatlan, ha az oldalak rendben megjelennek. Ha hibásan rajzolódnak ki: <code>--disable-gpu-compositing</code>, végső esetben <code>--disable-gpu</code>"
+    if h.tartalmaz("gl_surface") or h.tartalmaz("egl") or h.tartalmaz("glx")
+        return "OpenGL / EGL inicializálási gond. Ha az ablak üres vagy villog: <code>--disable-gpu</code>, vagy indítsd <code>QT_QUICK_BACKEND=software</code> környezeti változóval."
+    if h.tartalmaz("widevine")
+        return "Hiányzik a Widevine DRM-modul, ezért a védett videók (Netflix, Disney+, HBO Max…) nem indulnak. Megoldás: Firefoxban nyiss meg egyszer egy DRM-es oldalt (a Firefox letölti a modult, és a böngésző a következő indításkor megtalálja), vagy telepítsd a <code>chromium-widevine</code> AUR-csomagot. Kézzel: <code>--widevine-path=/út/libwidevinecdm.so</code>"
+    if h.tartalmaz("vulkan")
+        return "A Vulkan grafikus felület nem érhető el, a Qt / Chromium OpenGL-t használ helyette. Ártalmatlan."
+    if h.tartalmaz("plugin does not support")
+        return "A Qt platformbővítménye (pl. wayland, offscreen) nem támogat egy ablakkezelési funkciót. Ártalmatlan."
+    if h.tartalmaz("dbus") or h.tartalmaz("d-bus")
+        return "D-Bus szolgáltatás (értesítések, energiagazdálkodás, kulcstartó) nem érhető el. Ártalmatlan."
+    if h.tartalmaz("ssl") or h.tartalmaz("handshake") or cs.forras == "tanusitvany"
+        return "TLS / tanúsítványhiba: az oldal tanúsítványa hibás, lejárt, vagy a kapcsolat megszakadt. Az oldal hibája, nem a böngészőé."
+    if cs.forras == "js"
+        return "Az oldal saját JavaScript-hibája – nem a böngészőé. Csak akkor fontos, ha az oldal nem működik rendesen."
+    if cs.forras == "renderer"
+        return "Az oldal renderelő folyamata leállt (összeomlás vagy memóriahiány). Ha ugyanannál az oldalnál ismétlődik, érdemes jelenteni az oldal címével."
+    if cs.forras == "betoltes"
+        return "Az oldal nem töltődött be: hálózati hiba, megszakított betöltés, vagy a szűrő tiltotta (lásd 🛡)."
+    if cs.forras == "agy" or (cs.forras == "hej" and cs.hely == "protokoll")
+        return "Az Aurela böngésző saját hibája – ezt nekünk kell javítani."
+    if cs.forras == "hej" and cs.hely == "agy"
+        return "Az Aurela agy leállt. A napló előző sorai és a kilépési kód segít kideríteni az okát."
+    if h.tartalmaz("sandbox")
+        return "A Chromium sandbox nem indult el. Ha a böngésző el sem indul: <code>--no-sandbox</code> (biztonsági kockázat!)"
+    return ""
+
+# Az elnyomásjelzés nélküli üzenet.
+fn tiszta(s: string) -> string
+    i := s.keres("  [a további azonos")
+    if i >= 0
+        return s.szelet(0, i)
+    return s
+
+# Darabszám szerint csökkenő sorrend (beszúrásos rendezés).
+fn rendez(xs: [Csoport]) -> [Csoport]
+    ki: [Csoport] = []
+    for x in xs
+        i := 0
+        while i < len(ki) and ki[i].db >= x.db
+            i = i + 1
+        ki.beszur(i, x)
+    return ki
+
+fn esc(s: string) -> string
+    return s.csere("&", "&amp;").csere("<", "&lt;").csere(">", "&gt;").csere("\"", "&quot;")

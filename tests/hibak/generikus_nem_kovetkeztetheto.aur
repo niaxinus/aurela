@@ -1,0 +1,6 @@
+# hiba: 6:14: a(z) 'T' típusparaméter nem kikövetkeztethető ebből a hívásból; írd ki: ures[típus](…)
+fn ures[T]() -> [T]
+    xs: [T] = []
+    return xs
+fn main()
+    x := ures()

@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE language>
+<!-- Aurela szintaxiskiemelés a Kate / KDE szerkesztőkhöz -->
+<language name="Aurela" section="Sources" version="3" kateversion="5.0" extensions="*.aur" mimetype="text/x-aurela" indenter="python" license="MIT">
+  <highlighting>
+    <list name="keywords">
+      <item>module</item><item>use</item><item>as</item><item>pub</item><item>const</item>
+      <item>record</item><item>enum</item><item>match</item><item>test</item><item>init</item><item>assert</item><item>unsafe</item><item>extern</item><item>packed</item><item>async</item><item>await</item><item>try</item><item>fn</item>
+      <item>return</item><item>if</item><item>elif</item><item>else</item><item>while</item>
+      <item>for</item><item>in</item><item>break</item><item>continue</item>
+      <item>and</item><item>or</item><item>not</item><item>cond</item><item>when</item>
+    </list>
+    <list name="types">
+      <item>int</item><item>float</item><item>bool</item><item>string</item><item>atom</item><item>Task</item><item>Csatorna</item><item>u8</item><item>u16</item><item>u32</item><item>u64</item><item>i8</item><item>i16</item><item>i32</item><item>f32</item><item>bajtok</item><item>mutato</item>
+    </list>
+    <list name="constants">
+      <item>true</item><item>false</item>
+    </list>
+    <list name="builtins">
+      <item>io</item><item>ido</item><item>fajl</item><item>math</item><item>gpu</item><item>bit</item>
+      <item>hiba</item><item>len</item>
+    </list>
+    <contexts>
+      <context name="Normal" attribute="Normal Text" lineEndContext="#stay">
+        <DetectChar char="#" attribute="Comment" context="Comment"/>
+        <DetectChar char="&quot;" attribute="String" context="String"/>
+        <keyword attribute="Keyword" String="keywords"/>
+        <keyword attribute="Data Type" String="types"/>
+        <keyword attribute="Constant" String="constants"/>
+        <keyword attribute="Builtin" String="builtins"/>
+        <RegExpr attribute="Operator" String="\b2&gt;&gt;?"/>
+        <!-- atom (3.5): :ok (nem név vagy szám után) -->
+        <RegExpr attribute="Constant" String="\B:[A-Za-z_]\w*"/>
+        <RegExpr attribute="Number" String="\b0[xX][0-9a-fA-F_]+\b|\b0[bB][01_]+\b|\b0[oO][0-7_]+\b|\b[0-9][0-9_]*(\.[0-9]+)?([eE][+-]?[0-9]+)?\b"/>
+        <RegExpr attribute="Function" String="\b\w+(?=\()"/>
+        <RegExpr attribute="Operator" String="\|&gt;|=&gt;|-&gt;|:=|\.\.|==|!=|&lt;=|&gt;=|&gt;&gt;|[-+*/%&lt;&gt;=!]"/>
+      </context>
+      <context name="Comment" attribute="Comment" lineEndContext="#pop">
+        <DetectSpaces/>
+        <IncludeRules context="##Alerts"/>
+      </context>
+      <context name="String" attribute="String" lineEndContext="#pop">
+        <RegExpr attribute="String Char" String="\\[nt\\&quot;0]"/>
+        <DetectChar char="&quot;" attribute="String" context="#pop"/>
+      </context>
+    </contexts>
+    <itemDatas>
+      <itemData name="Normal Text" defStyleNum="dsNormal"/>
+      <itemData name="Keyword" defStyleNum="dsKeyword"/>
+      <itemData name="Data Type" defStyleNum="dsDataType"/>
+      <itemData name="Constant" defStyleNum="dsConstant"/>
+      <itemData name="Builtin" defStyleNum="dsBuiltIn"/>
+      <itemData name="Number" defStyleNum="dsDecVal"/>
+      <itemData name="Function" defStyleNum="dsFunction"/>
+      <itemData name="Operator" defStyleNum="dsOperator"/>
+      <itemData name="String" defStyleNum="dsString"/>
+      <itemData name="String Char" defStyleNum="dsSpecialChar"/>
+      <itemData name="Comment" defStyleNum="dsComment"/>
+    </itemDatas>
+  </highlighting>
+  <general>
+    <comments>
+      <comment name="singleLine" start="#"/>
+    </comments>
+    <keywords casesensitive="1"/>
+  </general>
+</language>

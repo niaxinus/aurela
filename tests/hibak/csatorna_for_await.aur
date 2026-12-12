@@ -1,0 +1,8 @@
+# hiba: 4:5: a csatornán futó for ciklus await-tel vár: csak 'async fn' függvényben és a main-ben állhat
+fn olvas(cs: Csatorna[int]) -> int
+    n := 0
+    for x in cs
+        n = n + x
+    return n
+fn main()
+    x := 1

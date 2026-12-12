@@ -1,0 +1,18 @@
+module matek
+
+pub const PI = 3.141592653589793
+const LEPESEK = 30
+
+# Newton-módszer: a belső segédfüggvény privát
+fn newton(x: float, becsles: float, n: int) -> float
+    if n == 0
+        return becsles
+    return newton(x, (becsles + x / becsles) / 2.0, n - 1)
+
+pub fn gyok(x: float) -> float
+    if x <= 0.0
+        return 0.0
+    return newton(x, x / 2.0, LEPESEK)
+
+pub fn negyzet(x: float) -> float
+    return x * x

@@ -1,0 +1,330 @@
+module tanulas
+use io (print)
+use math
+use konzol
+use adatbazis (q)
+use eszperanto
+use hang
+
+# Szókártyák ismétlése időközönkénti ismétléssel (SM-2-höz hasonló ütemezés).
+#   1 Nem tudtam – néhány perc múlva újra (a mostani körben is visszajön)
+#   2 Nehéz      – rövid időköz, a könnyűségi szorzó csökken
+#   3 Könnyű     – az időköz a könnyűségi szorzóval nő
+#   4 Már tudom  – nagy ugrás, a szorzó nő
+
+pub record Kartya
+    id: int
+    eo: string
+    hu: string
+    tema: string
+    szofaj: string
+    uj: bool
+    ismetles: int
+    konnyuseg: float
+    intervallum: float    # napokban
+
+const PERC = 60
+const NAP = 86400
+const MAX_NAP = 365.0
+
+pub const CIMKEK: [string] = ["", "Nem tudtam", "Nehéz", "Könnyű", "Már tudom"]
+
+const MEZOK = "s.id, s.eo, s.hu, s.tema, s.szofaj"
+
+fn sorbol(m: [string], uj: bool) -> Kartya
+    ism := 0
+    kon := 2.5
+    iv := 0.0
+    if not uj and len(m) >= 8
+        ism = m[5].egesz() else => 0
+        kon = m[6].tort() else => 2.5
+        iv = m[7].tort() else => 0.0
+    azon := m[0].egesz() else => 0
+    return Kartya(id: azon, eo: m[1], hu: m[2], tema: m[3], szofaj: m[4],
+        uj: uj, ismetles: ism, konnyuseg: kon, intervallum: iv)
+
+fn tema_feltetel(tema: string) -> string
+    if tema == ""
+        return ""
+    return " AND s.tema=" + q(tema)
+
+pub async fn esedekesek(tema: string, max: int) -> [Kartya]!
+    sorok := try await adatbazis.lekerdez("SELECT " + MEZOK + ", t.ismetles, t.konnyuseg, t.intervallum " +
+        "FROM szavak s JOIN tanulas t ON t.szo_id=s.id WHERE t.esedekes <= unixepoch()" +
+        tema_feltetel(tema) + " ORDER BY t.esedekes LIMIT " + string(max))
+    ki: [Kartya] = []
+    for m in sorok
+        ki.push(sorbol(m, false))
+    return ki
+
+pub async fn ujak(tema: string, n: int) -> [Kartya]!
+    ki: [Kartya] = []
+    if n <= 0
+        return ki
+    sorok := try await adatbazis.lekerdez("SELECT " + MEZOK + " FROM szavak s LEFT JOIN tanulas t " +
+        "ON t.szo_id=s.id WHERE t.szo_id IS NULL" + tema_feltetel(tema) + " ORDER BY s.id LIMIT " + string(n))
+    for m in sorok
+        ki.push(sorbol(m, true))
+    return ki
+
+# Ma bevezetett új szavak száma (a napi keretből ennyi már elfogyott).
+pub async fn mai_ujak() -> int
+    return await adatbazis.szam("SELECT count(*) FROM tanulas WHERE elso_nap=date('now','localtime')") else => 0
+
+pub async fn esedekes_db(tema: string) -> int
+    return await adatbazis.szam("SELECT count(*) FROM tanulas t JOIN szavak s ON s.id=t.szo_id " +
+        "WHERE t.esedekes <= unixepoch()" + tema_feltetel(tema)) else => 0
+
+# Az értékelés utáni új állapot és a következő ismétlésig hátralévő másodpercek.
+pub record Utem
+    kartya: Kartya
+    masodperc: int
+
+pub fn utemez(k: Kartya, ert: int) -> Utem
+    u := k
+    mp := 0
+    if ert == 1
+        u.ismetles = 0
+        u.konnyuseg = math.max(1.3, k.konnyuseg - 0.2)
+        u.intervallum = 0.0
+        mp = 5 * PERC
+    elif ert == 2
+        u.konnyuseg = math.max(1.3, k.konnyuseg - 0.15)
+        if k.ismetles == 0
+            u.intervallum = 0.5
+        else
+            u.intervallum = math.max(1.0, k.intervallum * 1.2)
+        u.ismetles = k.ismetles + 1
+    elif ert == 3
+        if k.ismetles == 0
+            u.intervallum = 1.0
+        elif k.ismetles == 1
+            u.intervallum = 3.0
+        else
+            u.intervallum = math.max(k.intervallum + 1.0, k.intervallum * k.konnyuseg)
+        u.ismetles = k.ismetles + 1
+    else
+        u.konnyuseg = math.min(3.5, k.konnyuseg + 0.15)
+        if k.ismetles == 0
+            u.intervallum = 7.0
+        else
+            u.intervallum = math.max(k.intervallum + 3.0, k.intervallum * k.konnyuseg * 1.3)
+        u.ismetles = k.ismetles + 1
+    if u.intervallum > MAX_NAP
+        u.intervallum = MAX_NAP
+    if ert != 1
+        mp = int(u.intervallum * float(NAP))
+    u.uj = false
+    return Utem(kartya: u, masodperc: mp)
+
+# Emberi időtartam: "5 perc", "1 nap", "2 hét", "3 hónap".
+pub fn idotartam(mp: int) -> string
+    if mp < 3600
+        return string(math.max(1, mp / 60)) + " perc"
+    if mp < NAP
+        return string(mp / 3600) + " óra"
+    napok := mp / NAP
+    if napok < 14
+        return string(napok) + " nap"
+    if napok < 60
+        return string(napok / 7) + " hét"
+    if napok < 365
+        return string(napok / 30) + " hónap"
+    return "1 év"
+
+pub async fn ment(u: Utem, ert: int, mod: string) -> !
+    k := u.kartya
+    helyes := 0
+    hibas := 0
+    if ert >= 2
+        helyes = 1
+    else
+        hibas = 1
+    try await adatbazis.vegrehajt("INSERT INTO tanulas(szo_id,ismetles,konnyuseg,intervallum,esedekes,utolso," +
+        "helyes,hibas,elso_nap) VALUES(" + string(k.id) + "," + string(k.ismetles) + "," +
+        string(k.konnyuseg) + "," + string(k.intervallum) + ",unixepoch()+" + string(u.masodperc) +
+        ",unixepoch()," + string(helyes) + "," + string(hibas) + ",date('now','localtime')) " +
+        "ON CONFLICT(szo_id) DO UPDATE SET ismetles=excluded.ismetles, konnyuseg=excluded.konnyuseg, " +
+        "intervallum=excluded.intervallum, esedekes=excluded.esedekes, utolso=excluded.utolso, " +
+        "helyes=helyes+excluded.helyes, hibas=hibas+excluded.hibas;" +
+        "INSERT INTO naplo(ido,nap,szo_id,mod,ertekeles) VALUES(unixepoch(),date('now','localtime')," +
+        string(k.id) + "," + q(mod) + "," + string(ert) + ");")
+
+# Példamondatok a szóhoz: először a hozzá rendeltek, aztán amelyikben a szó (töve) előfordul.
+pub async fn peldak(k: Kartya, max: int) -> [[string]]
+    feltetel := "szo_id=" + string(k.id)
+    if not k.eo.tartalmaz(" ") and len(k.eo) >= 4
+        to := k.eo.szelet(0, len(k.eo) - 1)
+        feltetel = feltetel + " OR lower(eo) LIKE " + q("%" + to.kisbetus() + "%")
+    return await adatbazis.lekerdez("SELECT eo, hu FROM mondatok WHERE " + feltetel +
+        " ORDER BY (szo_id=" + string(k.id) + ") DESC, length(eo) LIMIT " + string(max)) else => []
+
+# ── A szókártya-kör ──
+pub async fn kor()
+    tema := await adatbazis.beallitas("tema", "")
+    irany := await adatbazis.beallitas("irany", "eo-hu")
+    napi := await adatbazis.beallitas_szam("napi_uj", 15)
+    sor := await esedekesek(tema, 200) else e =>
+        print(konzol.piros("Adatbázis-hiba: " + e))
+        return
+    keret := napi - await mai_ujak()
+    friss := await ujak(tema, keret) else => []
+    if len(sor) == 0 and len(friss) == 0
+        konzol.torol()
+        konzol.cim("Szókártyák")
+        print("  " + konzol.zold("Mára minden kártyával végeztél!") + " Az új szavak napi kerete is elfogyott.")
+        print("")
+        if await konzol.igen("  Tanulsz még 10 új szót?", false)
+            friss = await ujak(tema, 10) else => []
+        if len(friss) == 0
+            return
+    db_ism := len(sor)
+    db_uj := len(friss)
+    for k in friss
+        sor.push(k)
+    i := 0
+    atnezett := 0
+    jo := 0
+    while i < len(sor)
+        k := sor[i]
+        i = i + 1
+        ert := await egy_kartya(k, i, len(sor), db_ism, db_uj, tema, irany)
+        if ert == 0
+            break
+        u := utemez(k, ert)
+        await ment(u, ert, "kartya") else e => print(konzol.piros("Mentési hiba: " + e))
+        atnezett = atnezett + 1
+        if ert >= 2
+            jo = jo + 1
+        if ert == 1
+            sor.push(u.kartya)
+    konzol.torol()
+    konzol.cim("A kör vége")
+    print("  Átnézett kártyák: " + konzol.felkover(string(atnezett)) + "   tudtad: " +
+        konzol.zold(konzol.szazalek(jo, atnezett)))
+    maradt := await esedekes_db(tema)
+    holnap := await adatbazis.szam("SELECT count(*) FROM tanulas WHERE esedekes <= unixepoch('now','+1 day')") else => 0
+    print("  Most esedékes még: " + string(maradt) + "   holnapig esedékessé válik: " + string(holnap))
+    print("")
+    await konzol.enter("  [Enter] vissza a menübe ")
+
+# Egy kártya megjelenítése és értékelése. 0 = kilépés, 1..4 = értékelés.
+async fn egy_kartya(k: Kartya, sorszam: int, osszes: int, db_ism: int, db_uj: int, tema: string, irany: string) -> int
+    eo_elol := irany == "eo-hu"
+    if irany == "vegyes"
+        eo_elol = math.veletlen_egesz(0, 2) == 0
+    elol := k.hu
+    hatul := k.eo
+    if eo_elol
+        elol = k.eo
+        hatul = k.hu
+    fej := ("  Kártya " + string(sorszam) + "/" + string(osszes) + "   ismétlés: " + string(db_ism) +
+        "  új: " + string(db_uj))
+    if tema != ""
+        fej = fej + "   téma: " + tema
+    jel := konzol.halvany(k.tema + " · " + k.szofaj)
+    if k.uj
+        jel = konzol.sarga("ÚJ SZÓ") + "  " + jel
+
+    konzol.torol()
+    konzol.cim("Szókártyák")
+    print(konzol.halvany(fej))
+    print("")
+    print("    " + jel)
+    konzol.kartya(["", elol, ""], 50)
+    print("")
+    elol_nyelv := "hu"
+    hatul_nyelv := "eo"
+    if eo_elol
+        elol_nyelv = "eo"
+        hatul_nyelv = "hu"
+    hang.mond(elol_nyelv, elol)
+    while true
+        v := await konzol.enter("  [Enter] megfordít    [m] mondd újra    [q] vissza a menübe ")
+        v = v.kisbetus()
+        if v == "q"
+            hang.csend()
+            return 0
+        if v == "m"
+            await hang_kerdes(elol_nyelv, elol)
+        else
+            break
+
+    konzol.torol()
+    konzol.cim("Szókártyák")
+    print(konzol.halvany(fej))
+    print("")
+    print("    " + jel)
+    konzol.kartya(["", elol, "", "↓", "", hatul, ""], 50)
+    print("")
+    tippek := eszperanto.tipp(k.eo, k.szofaj, k.tema)
+    if len(tippek) > 0
+        print("  " + konzol.sarga("Nyelvtan:"))
+        for t in tippek
+            print("    " + t)
+        print("")
+    mondatok := await peldak(k, 3)
+    if len(mondatok) > 0
+        print("  " + konzol.sarga("Példamondatok:"))
+        for m in mondatok
+            print("    " + konzol.kek(m[0]))
+            if len(m) > 1
+                print("    " + konzol.halvany(m[1]))
+        print("")
+    gombok := ""
+    for e in 1..5
+        mp := utemez(k, e).masodperc
+        gombok = gombok + "  " + konzol.felkover(string(e)) + " " + CIMKEK[e] + konzol.halvany(" (" + idotartam(mp) + ")")
+    print(gombok)
+    hang.mond(hatul_nyelv, hatul)
+    while true
+        s := await konzol.beker("  Mennyire tudtad? [1-4]   " + konzol.halvany("d = drill  m = mondd újra  q = kilépés") + " ")
+        s = s.kisbetus()
+        if s == "q"
+            hang.csend()
+            return 0
+        if s == "d"
+            await drill(k, mondatok)
+            continue
+        if s == "m"
+            await szo_es_jelentes(k)
+            continue
+        n := s.egesz() else => 0
+        if n >= 1 and n <= 4
+            hang.csend()
+            return n
+        print(konzol.halvany("  Kérlek, 1 és 4 közötti számot adj meg (vagy d / m / q)."))
+
+# Felolvasás kérésre; ha nem lehet, megmondja, miért.
+async fn hang_kerdes(nyelv: string, szoveg: string)
+    if not hang.elerheto()
+        print(konzol.piros("  Az espeak-ng nincs telepítve") + konzol.halvany(" (Arch: pacman -S espeak-ng)"))
+    elif not hang.aktiv()
+        print(konzol.halvany("  A felolvasás ki van kapcsolva (Beállítások → 5)."))
+    else
+        hang.mond(nyelv, szoveg)
+
+# A hátoldalon: az eszperantó szó, utána a magyar jelentése, sorban felolvasva.
+async fn szo_es_jelentes(k: Kartya)
+    if not hang.aktiv()
+        await hang_kerdes("eo", k.eo)
+        return
+    print("  " + konzol.lila("♪ ") + konzol.kek(k.eo) + konzol.halvany(" – " + k.hu))
+    await hang.mond_vegig("eo", k.eo)
+    await hang.mond_vegig("hu", k.hu)
+
+# Drillezés: a szó és minden példamondat eszperantóul, majd magyarul, sorban felolvasva.
+async fn drill(k: Kartya, mondatok: [[string]])
+    if not hang.aktiv()
+        await hang_kerdes("eo", k.eo)
+        return
+    print("  " + konzol.lila("♪ drill: ") + konzol.kek(k.eo) + konzol.halvany(" – " + k.hu))
+    await hang.mond_vegig("eo", k.eo)
+    await hang.mond_vegig("hu", k.hu)
+    for m in mondatok
+        print("    " + konzol.lila("♪ ") + konzol.kek(m[0]))
+        await hang.mond_vegig("eo", m[0])
+        if len(m) > 1
+            print("      " + konzol.halvany(m[1]))
+            await hang.mond_vegig("hu", m[1])
+    print("  " + konzol.halvany("(drill vége – d: újra)"))

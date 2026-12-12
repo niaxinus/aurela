@@ -1,0 +1,137 @@
+module szuro
+use fajl
+use rendszer
+
+# Reklám- és követőszűrő. A listát az agy állítja össze, és egyben elküldi a héjnak,
+# amely kérésenként helyben dönt (egy domain a megadott név és minden aldomainje).
+#
+# Források (adatkönyvtár):
+#   tiltolista.txt        – saját lista: soronként egy domain, vagy hosts-formátum; # megjegyzés
+#   letoltott_lista.txt   – a menüből letölthető nagy lista (StevenBlack hosts)
+#   kivetelek.txt         – oldalak (domainek), ahol a szűrő nem működik
+#   szuro_allapot.txt     – "be" / "ki"
+
+pub const NAGY_LISTA = "https://raw.githubusercontent.com/StevenBlack/hosts/master/hosts"
+
+const ALAP = ["doubleclick.net", "googlesyndication.com", "googleadservices.com",
+              "google-analytics.com", "googletagmanager.com", "googletagservices.com",
+              "adservice.google.com", "pagead2.googlesyndication.com", "2mdn.net",
+              "adnxs.com", "adsrvr.org", "advertising.com", "amazon-adsystem.com",
+              "criteo.com", "criteo.net", "taboola.com", "outbrain.com", "scorecardresearch.com",
+              "quantserve.com", "moatads.com", "rubiconproject.com", "pubmatic.com",
+              "openx.net", "casalemedia.com", "smartadserver.com", "adform.net",
+              "teads.tv", "hotjar.com", "mouseflow.com", "crazyegg.com", "mixpanel.com",
+              "segment.io", "connect.facebook.net", "analytics.tiktok.com", "ads-twitter.com",
+              "bat.bing.com", "mc.yandex.ru", "gemius.pl", "hit.gemius.pl",
+              "adocean.pl", "zedo.com", "media.net", "popads.net", "propellerads.com",
+              "adcolony.com", "chartbeat.com", "newrelic.com", "nr-data.net", "clarity.ms"]
+
+konyvtar := ""
+tiltott: [string] = []
+kivetelek: [string] = []
+bekapcsolva := true
+
+pub async fn betolt(adat: string)
+    konyvtar = adat
+    allapot := await fajl.olvas(ut("szuro_allapot.txt")) else => "be"
+    bekapcsolva = allapot.levag() != "ki"
+    if not fajl.letezik(ut("tiltolista.txt"))
+        await fajl.ir(ut("tiltolista.txt"), "# Saját tiltólista: soronként egy domain (aldomainjeivel együtt tiltva).\n# Hosts-formátum is jó: 0.0.0.0 pelda.hu\n") else => kihagy()
+    egyedi: {string: bool} = {}
+    for d in ALAP
+        egyedi[d] = true
+    for nev in ["tiltolista.txt", "letoltott_lista.txt"]
+        s := await fajl.olvas(ut(nev)) else => ""
+        for d in domainek(s)
+            egyedi[d] = true
+    tiltott = egyedi.kulcsok()
+    k := await fajl.olvas(ut("kivetelek.txt")) else => ""
+    kivetelek = domainek(k)
+
+# A nagy lista letöltése curl-lel; hiba esetén az üzenet.
+pub async fn letolt() -> !
+    kod := try await rendszer.futtat("curl", ["-fsSL", "--max-time", "60", "-o", ut("letoltott_lista.txt"), NAGY_LISTA])
+    if kod != 0
+        return hiba("a letöltés nem sikerült (curl kilépési kód: " + string(kod) + ")")
+
+pub fn darab() -> int
+    return len(tiltott)
+
+pub fn be() -> bool
+    return bekapcsolva
+
+pub async fn valt() -> bool
+    bekapcsolva = not bekapcsolva
+    allapot := "ki"
+    if bekapcsolva
+        allapot = "be"
+    await fajl.ir(ut("szuro_allapot.txt"), allapot + "\n") else => kihagy()
+    return bekapcsolva
+
+pub fn kivetel_e(host: string) -> bool
+    return kivetelek.tartalmaz(host)
+
+# Kivétel fel / le az adott oldalhoz; true, ha most került fel.
+pub async fn kivetel_valt(host: string) -> bool
+    i := kivetelek.keres(host)
+    felkerult := i < 0
+    if felkerult
+        kivetelek.push(host)
+    else
+        kivetelek.torol(i)
+    await fajl.ir(ut("kivetelek.txt"), kivetelek.osszefuz("\n") + "\n") else => kihagy()
+    return felkerult
+
+pub fn tiltolista_ut() -> string
+    return ut("tiltolista.txt")
+
+# A héjnak szóló parancsok: a teljes lista darabokban, a kivételek és az állapot.
+pub fn parancsok() -> [[string]]
+    p: [[string]] = [["SZURO_TOROL"]]
+    i := 0
+    while i < len(tiltott)
+        vege := i + 1000
+        if vege > len(tiltott)
+            vege = len(tiltott)
+        sor := ["SZURO_HOZZAAD"]
+        for d in tiltott.szelet(i, vege)
+            sor.push(d)
+        p.push(sor)
+        i = vege
+    p.push(kivetel_parancs())
+    if bekapcsolva
+        p.push(["SZURO_BE", "1"])
+    else
+        p.push(["SZURO_BE", "0"])
+    return p
+
+pub fn kivetel_parancs() -> [string]
+    k := ["SZURO_KIVETEL"]
+    for h in kivetelek
+        k.push(h)
+    return k
+
+# Domainek kinyerése egy listából (sima vagy hosts-formátum).
+fn domainek(s: string) -> [string]
+    ki: [string] = []
+    for sor in s.darabol("\n")
+        t := sor
+        h := t.keres("#")
+        if h >= 0
+            t = t.szelet(0, h)
+        reszek := t.darabol("")
+        d := ""
+        if len(reszek) == 1
+            d = reszek[0]
+        elif len(reszek) >= 2 and (reszek[0] == "0.0.0.0" or reszek[0] == "127.0.0.1")
+            d = reszek[1]
+        d = d.kisbetus()
+        if d != "" and d.tartalmaz(".") and d != "0.0.0.0" and d != "127.0.0.1" and not d.vegzodik(".localdomain")
+            ki.push(d)
+    return ki
+
+fn ut(nev: string) -> string
+    return konyvtar + "/" + nev
+
+fn kihagy()
+    return

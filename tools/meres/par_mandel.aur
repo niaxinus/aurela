@@ -1,0 +1,22 @@
+# Párhuzamos map + reduce: Mandelbrot-halmaz (1200×800 pont, legfeljebb 200 lépés pontonként).
+use io (print)
+
+fn pont(i: int) -> int
+    x0 := float(i % 1200) / 400.0 - 2.0
+    y0 := float(i / 1200) / 400.0 - 1.0
+    x := 0.0
+    y := 0.0
+    n := 0
+    while n < 200 and x * x + y * y <= 4.0
+        t := x * x - y * y + x0
+        y = 2.0 * x * y + y0
+        x = t
+        n = n + 1
+    return n
+
+fn main()
+    xs: [int] = []
+    for i in 0..960000
+        xs.push(i)
+    lepesek := xs.par_map(pont)
+    print(lepesek.par_reduce(0, (a, b) => a + b))

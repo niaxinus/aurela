@@ -1,0 +1,42 @@
+# Generikus megkötések: Szam, Rendezheto, Kulcs (beépítettek); a hívásnál ellenőrződnek.
+fn legnagyobb[T: Rendezheto](xs: [T]) -> T
+    m := xs[0]
+    for x in xs
+        if x > m
+            m = x
+    return m
+
+fn osszeg[T: Szam](xs: [T], nulla: T) -> T
+    s := nulla
+    for x in xs
+        s = s + x
+    return s
+
+fn gyakorisag[K: Kulcs](xs: [K]) -> {K: int}
+    db: {K: int} = {}
+    for x in xs
+        db[x] = db.kap(x, 0) + 1
+    return db
+
+record Meres[T: Szam, C]
+    ertek: T
+    cimke: C
+
+test "Rendezheto: szám és string"
+    assert legnagyobb([3, 9, 2]) == 9
+    assert legnagyobb(["alma", "zab", "körte"]) == "zab"
+    assert legnagyobb([u8(4), u8(200)]) == u8(200)
+
+test "Szam: int, float és fix szélességű"
+    assert osszeg([1, 2, 3], 0) == 6
+    assert osszeg([1.5, 2.0], 0.0) == 3.5
+    assert osszeg([u16(1000), u16(24)], u16(0)) == u16(1024)
+
+test "Kulcs: string és bool"
+    assert gyakorisag(["a", "b", "a"])["a"] == 2
+    assert gyakorisag([true, true, false])[true] == 2
+
+test "megkötött és szabad típusparaméter egy rekordban"
+    m := Meres(ertek: 2.5, cimke: [1, 2])
+    assert m.ertek == 2.5
+    assert len(m.cimke) == 2

@@ -1,0 +1,5 @@
+# hiba: 4:8: a feltételnek 'bool' típusúnak kell lennie, de 'int' (pl. x != 0)
+fn main()
+    x := 1
+    if x
+        x = 2

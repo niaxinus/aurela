@@ -1,0 +1,177 @@
+module aes
+use bit
+use sha256
+use seged
+use kevero
+
+# AES-256 (FIPS-197) CTR módban + HMAC-SHA256 – a BitKeverő 2.0 második rétege.
+#
+# A titkosítás egy kétlépcsős „pipe”:
+#
+#   nyílt szöveg ──► BitKeverő (BKV1 csomag) ──► AES-256-CTR ──► BKA2 csomag
+#
+# Az AES-réteg jelszava ugyanaz, amit a pipe előtti szakasz (a BitKeverő) kapott: a
+# felhasználó egyszer adja meg, és mindkét lépcső ebből származtatja a saját kulcsát. Az
+# AES-rétegnek saját sója van, így a két kulcs egymástól független.
+#
+# Fájlformátum:
+#   "BKA2" (4) | AES-só (16) | IV / kezdő számláló (16) | AES-256-CTR(BKV1 csomag) | HMAC (32)
+# A HMAC (encrypt-then-MAC) az egész előtte álló részt hitelesíti.
+#
+# A CTR mód a 128 bites számlálót big-endian lépteti, pontosan úgy, mint az
+# `openssl enc -aes-256-ctr`, így a réteg külső eszközzel is ellenőrizhető.
+
+pub const SO_HOSSZ = 16
+pub const IV_HOSSZ = 16
+const MAGIC: [int] = [0x42, 0x4B, 0x41, 0x32]   # "BKA2"
+pub const FEJ_HOSSZ = 36
+pub const MAC_HOSSZ = 32
+const KOROK = 14                                  # AES-256: 14 kör, 15 körkulcs
+
+pub record Aes
+    rk: [int]              # 240 bájtos kibővített kulcs (15 × 16)
+    sbox: [int]
+
+# ── S-doboz ──────────────────────────────────────────────────────────────────
+
+fn xtime(x: int) -> int
+    y := bit.balra(x, 1)
+    if bit.van(x, 7)
+        y = bit.kizaro(y, 0x1B)
+    return bit.es(y, 0xFF)
+
+# Az S-doboz kiszámolása (nem begépelt táblázat): p végigjárja GF(2^8) nem nulla elemeit
+# a 3-as generátor hatványaiként, q közben p inverze (szorzás 3⁻¹-gyel); az inverzre jön
+# az affin transzformáció.
+fn sbox_keszit() -> [int]
+    s: [int] = []
+    for i in 0..256
+        s.push(0)
+    p := 1
+    q := 1
+    while true
+        p = bit.kizaro(p, xtime(p))
+        q = bit.kizaro(q, bit.balra(q, 1))
+        q = bit.kizaro(q, bit.balra(q, 2))
+        q = bit.kizaro(q, bit.balra(q, 4))
+        q = bit.es(q, 0xFF)
+        if bit.van(q, 7)
+            q = bit.kizaro(q, 0x09)
+        x := q
+        for k in 1..5
+            x = bit.kizaro(x, bit.forgat_balra(q, k, 8))
+        s[p] = bit.kizaro(x, 0x63)
+        if p == 1
+            break
+    s[0] = 0x63
+    return s
+
+# ── kulcskiterjesztés ────────────────────────────────────────────────────────
+
+pub fn kulcs_beallit(kulcs: [int]) -> Aes
+    s := sbox_keszit()
+    rk := kulcs
+    rcon := 1
+    for i in 8..4 * (KOROK + 1)
+        t := rk.szelet(4 * (i - 1), 4 * i)
+        if i % 8 == 0
+            t = [bit.kizaro(s[t[1]], rcon), s[t[2]], s[t[3]], s[t[0]]]
+            rcon = xtime(rcon)
+        elif i % 8 == 4
+            t = [s[t[0]], s[t[1]], s[t[2]], s[t[3]]]
+        for j in 0..4
+            rk.push(bit.kizaro(rk[4 * (i - 8) + j], t[j]))
+    return Aes(rk: rk, sbox: s)
+
+# ── egy blokk titkosítása ────────────────────────────────────────────────────
+
+# 16 bájtos blokk → 16 bájtos titkos blokk. Az állapot oszlopfolytonos: st[sor + 4·oszlop].
+pub fn blokk(a: Aes, be: [int]) -> [int]
+    st := be
+    for i in 0..16
+        st[i] = bit.kizaro(st[i], a.rk[i])
+    uj := st
+    for r in 1..KOROK + 1
+        # SubBytes + ShiftRows egyszerre: az r. sor c. eleme a (c + r). oszlopból jön
+        for c in 0..4
+            for sor in 0..4
+                uj[sor + 4 * c] = a.sbox[st[sor + 4 * ((c + sor) % 4)]]
+        # MixColumns (az utolsó körben nincs)
+        if r < KOROK
+            for c in 0..4
+                a0 := uj[4 * c]
+                a1 := uj[4 * c + 1]
+                a2 := uj[4 * c + 2]
+                a3 := uj[4 * c + 3]
+                t := bit.kizaro(bit.kizaro(a0, a1), bit.kizaro(a2, a3))
+                uj[4 * c] = bit.kizaro(bit.kizaro(a0, t), xtime(bit.kizaro(a0, a1)))
+                uj[4 * c + 1] = bit.kizaro(bit.kizaro(a1, t), xtime(bit.kizaro(a1, a2)))
+                uj[4 * c + 2] = bit.kizaro(bit.kizaro(a2, t), xtime(bit.kizaro(a2, a3)))
+                uj[4 * c + 3] = bit.kizaro(bit.kizaro(a3, t), xtime(bit.kizaro(a3, a0)))
+        # AddRoundKey
+        for i in 0..16
+            st[i] = bit.kizaro(uj[i], a.rk[16 * r + i])
+    return st
+
+# ── CTR mód ──────────────────────────────────────────────────────────────────
+
+# A 128 bites big-endian számláló növelése eggyel.
+fn novel(sz: [int]) -> [int]
+    ki := sz
+    i := 15
+    while i >= 0
+        ki[i] = bit.es(ki[i] + 1, 0xFF)
+        if ki[i] != 0
+            break
+        i = i - 1
+    return ki
+
+# CTR-ben a titkosítás és a visszafejtés ugyanaz: XOR az AES(számláló) kulcsfolyammal.
+pub fn ctr(a: Aes, iv: [int], adat: [int]) -> [int]
+    ki := adat
+    szamlalo := iv
+    kf: [int] = []
+    for i in 0..len(adat)
+        if i % 16 == 0
+            kf = blokk(a, szamlalo)
+            szamlalo = novel(szamlalo)
+        ki[i] = bit.kizaro(adat[i], kf[i % 16])
+    return ki
+
+# ── a réteg: kulcsok, csomagolás ─────────────────────────────────────────────
+
+fn alkulcs(k: [int], jel: int) -> [int]
+    m := k
+    m.push(0x41)
+    m.push(jel)
+    return sha256.osszeg(m)
+
+pub record Retegkulcs
+    aes: Aes
+    mac: [int]
+
+# A jelszó (a pipe előtti szakaszé) + az AES-só → AES-256 kulcs és HMAC-kulcs.
+pub fn retegkulcs(jelszo: [int], so: [int]) -> Retegkulcs
+    k := kevero.kulcs_szarmaztat(jelszo, so)
+    return Retegkulcs(aes: kulcs_beallit(alkulcs(k, 1)), mac: alkulcs(k, 2))
+
+pub fn becsomagol(belso: [int], jelszo: [int], so: [int], iv: [int]) -> [int]
+    rk := retegkulcs(jelszo, so)
+    ki := seged.osszefuz(MAGIC, so)
+    ki = seged.osszefuz(ki, iv)
+    ki = seged.osszefuz(ki, ctr(rk.aes, iv, belso))
+    return seged.osszefuz(ki, kevero.hmac(rk.mac, ki))
+
+pub fn bka2_e(csomag: [int]) -> bool
+    return len(csomag) >= 4 and csomag.szelet(0, 4) == MAGIC
+
+pub fn kicsomagol(csomag: [int], jelszo: [int]) -> [int]!
+    if len(csomag) < FEJ_HOSSZ + MAC_HOSSZ or not bka2_e(csomag)
+        return hiba("ez nem BKA2 formátumú titkosított adat")
+    so := csomag.szelet(4, 4 + SO_HOSSZ)
+    iv := csomag.szelet(4 + SO_HOSSZ, FEJ_HOSSZ)
+    rk := retegkulcs(jelszo, so)
+    torzs := csomag.szelet(0, len(csomag) - MAC_HOSSZ)
+    if kevero.hmac(rk.mac, torzs) != csomag.szelet(len(csomag) - MAC_HOSSZ, len(csomag))
+        return hiba("az AES-réteg HMAC-je nem egyezik: hibás jelszó vagy sérült fájl")
+    return ctr(rk.aes, iv, csomag.szelet(FEJ_HOSSZ, len(csomag) - MAC_HOSSZ))

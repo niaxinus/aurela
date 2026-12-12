@@ -1,0 +1,72 @@
+module hang
+use rendszer
+
+# Szövegfelolvasás az espeak-ng programmal (spanyol: -v es, magyar: -v hu).
+#   mond(...)      háttérben szól, a program közben fogadja a billentyűket;
+#                  új szöveg indításakor a még szóló előző elhallgat
+#   mond_vegig(...) megvárja a felolvasás végét (drillezéshez, sorban egymás után)
+
+van := false          # telepítve van-e az espeak-ng
+be := true            # a felhasználó bekapcsolta-e
+sebesseg := 140       # szó/perc (az espeak alapja 175; tanuláshoz lassabb)
+futo := 0             # az éppen szóló háttérfolyamat azonosítója
+
+pub const SEBESSEGEK: [int] = [110, 140, 170]
+pub const SEBESSEG_NEVEK: [string] = ["lassú", "közepes", "gyors"]
+
+pub async fn elokeszit(bekapcsolva: bool, seb: int)
+    kod := await rendszer.futtat("sh", ["-c", "command -v espeak-ng >/dev/null"]) else => 1
+    van = kod == 0
+    be = bekapcsolva
+    sebesseg = seb
+
+pub fn elerheto() -> bool
+    return van
+
+pub fn aktiv() -> bool
+    return van and be
+
+pub fn beallit(bekapcsolva: bool, seb: int)
+    be = bekapcsolva
+    sebesseg = seb
+    if not be
+        csend()
+
+pub fn sebesseg_nev(seb: int) -> string
+    i := SEBESSEGEK.keres(seb)
+    if i < 0
+        return string(seb) + " szó/perc"
+    return SEBESSEG_NEVEK[i]
+
+fn hang_kod(nyelv: string) -> string
+    if nyelv == "hu"
+        return "hu"
+    return "es"
+
+# A felolvasáshoz zavaró jelek nélkül (a gondolatjel szünetet jelentsen, ne szót).
+fn tisztit(szoveg: string) -> string
+    return szoveg.csere("–", ",").csere("—", ",").csere("→", ",").csere("·", ",").csere("/", ",")
+
+pub fn csend()
+    if futo > 0
+        if rendszer.fut(futo)
+            rendszer.leallit(futo)
+        futo = 0
+
+pub fn mond(nyelv: string, szoveg: string)
+    if not aktiv() or szoveg == ""
+        return
+    csend()
+    futo = rendszer.indit("espeak-ng", ["-v", hang_kod(nyelv), "-s", string(sebesseg), tisztit(szoveg)]) else => 0
+
+pub async fn mond_vegig(nyelv: string, szoveg: string)
+    if not aktiv() or szoveg == ""
+        return
+    csend()
+    await rendszer.futtat("espeak-ng", ["-v", hang_kod(nyelv), "-s", string(sebesseg), tisztit(szoveg)]) else => 0
+
+# Szól-e még a háttérben indított felolvasás.
+pub fn szol() -> bool
+    if futo <= 0
+        return false
+    return rendszer.fut(futo)

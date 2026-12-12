@@ -1,0 +1,82 @@
+# Felsorolt típusok és mintaillesztés (enum, match).
+use seged.alakzat
+
+enum Dontes
+    Atenged
+    Eldob
+    Naploz(ok: int, szoveg: string)
+
+enum Fa
+    Level(int)
+    Ag(bal: [Fa], jobb: [Fa])
+
+fn leiras(d: Dontes) -> string
+    match d
+        Atenged => return "átengedve"
+        Eldob => return "eldobva"
+        Naploz(ok, sz) => return "naplózva: " + string(ok) + " " + sz
+
+fn osszeg(f: Fa) -> int
+    match f
+        Level(n) => return n
+        Ag(b, j) =>
+            s := 0
+            for x in b
+                s = s + osszeg(x)
+            for x in j
+                s = s + osszeg(x)
+            return s
+
+fn napnev(n: int) -> string
+    match n
+        0 | 6 => return "hétvége"
+        1 => return "hétfő"
+        _ => return "hétköznap"
+
+test "létrehozás, match, kötött mezők"
+    assert leiras(Dontes.Atenged) == "átengedve"
+    assert leiras(Dontes.Eldob) == "eldobva"
+    assert leiras(Dontes.Naploz(7, "x")) == "naplózva: 7 x"
+    assert leiras(Dontes.Naploz(szoveg: "y", ok: 1)) == "naplózva: 1 y"
+
+test "egyenlőség és kiírás"
+    assert Dontes.Atenged == Dontes.Atenged
+    assert Dontes.Atenged != Dontes.Eldob
+    assert Dontes.Naploz(1, "a") == Dontes.Naploz(1, "a")
+    assert Dontes.Naploz(1, "a") != Dontes.Naploz(2, "a")
+    assert string(Dontes.Eldob) == "Eldob"
+    assert string(Dontes.Naploz(3, "b")) == "Naploz(ok: 3, szoveg: \"b\")"
+    assert string(Fa.Level(4)) == "Level(4)"
+
+test "rekurzív típus listában"
+    f := Fa.Ag([Fa.Level(1), Fa.Ag([Fa.Level(2)], [])], [Fa.Level(3)])
+    assert osszeg(f) == 6
+
+test "match utasításként, _ és literálok"
+    assert napnev(0) == "hétvége"
+    assert napnev(6) == "hétvége"
+    assert napnev(1) == "hétfő"
+    assert napnev(3) == "hétköznap"
+    s := ""
+    match "b"
+        "a" => s = "A"
+        "b" =>
+            s = "B"
+        _ => s = "?"
+    assert s == "B"
+    d := Dontes.Eldob
+    darab := 0
+    match d
+        Naploz(_, _) => darab = 1
+        _ => darab = 2
+    assert darab == 2
+
+test "listában, szótárban, másik modulból, pont-szintaxis"
+    xs := [Dontes.Atenged, Dontes.Eldob]
+    assert len(xs) == 2
+    m: {string: Dontes} = {}
+    m["x"] = Dontes.Naploz(9, "z")
+    assert leiras(m["x"]) == "naplózva: 9 z"
+    k := alakzat.Alak.Kor(2.0)
+    assert k.terulet() > 12.5 and k.terulet() < 12.6
+    assert alakzat.Alak.Negyzet(3.0).terulet() == 9.0

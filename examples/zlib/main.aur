@@ -1,0 +1,13 @@
+# A zlib-modul használata: a hívó modul csak bájtsort és hibaértéket lát.
+use io (print)
+use zlib
+
+fn main()
+    szoveg := "Aurela ".ismetel(200)
+    adat := bajtok(szoveg)
+    tomoritett := try zlib.tomorit(adat, 9)
+    print(string(len(adat)) + " bájt -> " + string(len(tomoritett)) + " bájt")
+    vissza := try zlib.kibont(tomoritett, len(adat))
+    print(vissza == adat)
+    hibas := tomoritett.szelet(0, 10) + bajtok(5)
+    zlib.kibont(hibas, len(adat)) else e => print("hiba: " + e)

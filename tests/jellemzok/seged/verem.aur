@@ -1,0 +1,13 @@
+# Generikus verem (a generikus.aur segédmodulja: modulok közötti példányosítás)
+pub record Verem[T]
+    elemek: [T]
+
+pub fn betesz[T](v: Verem[T], x: T) -> Verem[T]
+    e := v.elemek
+    e.push(x)
+    return Verem(elemek: e)
+
+pub fn teteje[T](v: Verem[T], alap: T) -> T
+    if len(v.elemek) == 0
+        return alap
+    return v.elemek[len(v.elemek) - 1]

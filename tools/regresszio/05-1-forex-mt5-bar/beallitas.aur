@@ -1,0 +1,110 @@
+module beallitas
+
+# A bar-robot paraméterei. Az ártávolságok vagy pontban (a szimbólum `point`-jában),
+# vagy ATR-ben (az utolsó 14 bar átlagos valódi tartománya) értendők.
+
+pub record Beallitas
+    port: int                # tájékoztató, a kapcsolatot az indit.sh építi
+    rejtett: int             # rejtett neuronok
+    tanulasi_rata: float
+    l2: float
+    min_tanult: int          # ennyi tanult bar előtt nem köt
+    biztos: float            # biztos jóslat: max(p, 1-p) >= ez
+    min_elony_pont: float    # (2·biztosság−1)·átlagos barmozgás − spread legalább ennyi
+    max_spread_pont: float
+    virt_ablak: int          # a kapu az utolsó ennyi virtuális kötésből számol
+    min_virt: int            # ennyi virtuális kötés előtt nem köt élesben
+    min_virt_atlag: float    # a virtuális kötések átlaga (pont) legalább ennyi legyen
+    lot: float
+    sl_atr: float            # SL = ennyi ATR
+    tp_atr: float            # TP = ennyi ATR (a pozíció általában a bar végén zárul)
+    modell_mappa: string
+
+pub const ALAP = Beallitas(
+    port: 5556, rejtett: 16, tanulasi_rata: 0.01, l2: 0.001, min_tanult: 300,
+    biztos: 0.56, min_elony_pont: 1.0, max_spread_pont: 30.0, virt_ablak: 40, min_virt: 20,
+    min_virt_atlag: 0.5, lot: 0.01, sl_atr: 1.5, tp_atr: 2.0, modell_mappa: "modellek")
+
+pub const SUGO: [string] = [
+    "barrobot – minden új barnál döntő, online tanuló MI (Aurela); az indit.sh köti az MT5 EA-hoz",
+    "",
+    "Kapcsolók (zárójelben az alapérték):",
+    "  --rejtett <db>         rejtett neuronok (16)",
+    "  --rata <x>             tanulási ráta (0.01)",
+    "  --l2 <x>               L2-regularizáció (0.001)",
+    "  --min-tanult <db>      ennyi tanult bar előtt nem köt (300)",
+    "  --biztos <x>           biztos jóslat küszöbe, max(p, 1-p) (0.56)",
+    "  --elony <pont>         minimális várható nyereség a spread után (1)",
+    "  --max-spread <pont>    (30)",
+    "  --virt-ablak <db>      a kapu ennyi virtuális kötésből számol (40)",
+    "  --min-virt <db>        ennyi virtuális kötés előtt nem köt élesben (20)",
+    "  --min-virt-atlag <p>   a virtuális kötések minimális átlaga, pont (0.5)",
+    "  --lot <x>              (0.01)",
+    "  --sl-atr <x>           SL ATR-ben (1.5)",
+    "  --tp-atr <x>           TP ATR-ben (2.0)",
+    "  --mappa <út>           a modellfájlok helye (modellek)",
+    "  --port <szám>          tájékoztató (5556)",
+    "  -h, --sugo"
+]
+
+fn egesz(kulcs: string, s: string) -> int!
+    n := s.egesz() else =>
+        return hiba("a --" + kulcs + " értéke egész szám legyen: " + s)
+    return n
+
+fn tort(kulcs: string, s: string) -> float!
+    x := s.tort() else =>
+        return hiba("a --" + kulcs + " értéke szám legyen: " + s)
+    return x
+
+pub fn parancssorbol(args: [string]) -> Beallitas!
+    b := ALAP
+    i := 0
+    while i < len(args)
+        a := args[i]
+        if a == "-h" or a == "--sugo"
+            return hiba("sugo")
+        if not a.kezdodik("--") or i + 1 >= len(args)
+            return hiba("ismeretlen vagy hiányos kapcsoló: " + a)
+        k := a.szelet(2, len(a))
+        v := args[i + 1]
+        if k == "rejtett"
+            b.rejtett = try egesz(k, v)
+        elif k == "rata"
+            b.tanulasi_rata = try tort(k, v)
+        elif k == "l2"
+            b.l2 = try tort(k, v)
+        elif k == "min-tanult"
+            b.min_tanult = try egesz(k, v)
+        elif k == "biztos"
+            b.biztos = try tort(k, v)
+        elif k == "elony"
+            b.min_elony_pont = try tort(k, v)
+        elif k == "max-spread"
+            b.max_spread_pont = try tort(k, v)
+        elif k == "virt-ablak"
+            b.virt_ablak = try egesz(k, v)
+        elif k == "min-virt"
+            b.min_virt = try egesz(k, v)
+        elif k == "min-virt-atlag"
+            b.min_virt_atlag = try tort(k, v)
+        elif k == "lot"
+            b.lot = try tort(k, v)
+        elif k == "sl-atr"
+            b.sl_atr = try tort(k, v)
+        elif k == "tp-atr"
+            b.tp_atr = try tort(k, v)
+        elif k == "mappa"
+            b.modell_mappa = v
+        elif k == "port"
+            b.port = try egesz(k, v)
+        else
+            return hiba("ismeretlen kapcsoló: " + a)
+        i = i + 2
+    if b.rejtett < 1 or b.lot <= 0.0 or b.sl_atr <= 0.0 or b.tp_atr <= 0.0
+        return hiba("a --rejtett, --lot, --sl-atr és --tp-atr pozitív legyen")
+    if b.biztos < 0.5 or b.biztos >= 1.0
+        return hiba("a --biztos 0.5 és 1 közé essen")
+    if b.virt_ablak < 5 or b.min_virt > b.virt_ablak
+        return hiba("a --virt-ablak legalább 5, és nem kisebb a --min-virt-nél")
+    return b

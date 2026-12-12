@@ -1,0 +1,6 @@
+# hiba: 6:21: a bpf.betolt első argumentuma egy @bpf("…") jelölésű függvény neve
+use bpf
+fn sima(cs: int) -> int
+    return 0
+fn main()
+    p := bpf.betolt(sima, "eth0")

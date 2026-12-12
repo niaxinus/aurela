@@ -1,0 +1,5 @@
+# hiba: 5:11: a(z) 'E' típusnak nincs 'Z' változata (változatai: A)
+enum E
+    A
+fn main()
+    x := E.Z

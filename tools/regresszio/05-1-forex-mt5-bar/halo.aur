@@ -1,0 +1,114 @@
+module halo
+use math
+
+# Kis előrecsatolt neurális háló: n bemenet → r rejtett neuron (tanh) → 1 kimenet (szigmoid).
+# A kimenet egy valószínűség (itt: hogy a következő bar emelkedő lesz).
+# Online tanul: minden lezárult mintára egy gradiens-lépés (keresztentrópia + L2).
+
+pub record Halo
+    n: int
+    r: int
+    w1: [float]          # w1[j * n + i]: az i. bemenet és a j. rejtett neuron közti súly
+    b1: [float]
+    w2: [float]
+    b2: float
+
+pub const URES = Halo(n: 0, r: 0, w1: [], b1: [], w2: [], b2: 0.0)
+
+const FEJLEC = "AURELA-HALO 1"
+
+fn szigmoid(x: float) -> float
+    return 1.0 / (1.0 + math.exp(-x))
+
+fn th(x: float) -> float
+    if x > 20.0
+        return 1.0
+    if x < -20.0
+        return -1.0
+    e := math.exp(2.0 * x)
+    return (e - 1.0) / (e + 1.0)
+
+pub fn uj(n: int, r: int) -> Halo
+    w1: [float] = []
+    b1: [float] = []
+    w2: [float] = []
+    s1 := 1.0 / math.gyok(float(n))
+    s2 := 1.0 / math.gyok(float(r))
+    for j in 0..r
+        for i in 0..n
+            w1.push((math.veletlen() * 2.0 - 1.0) * s1)
+        b1.push(0.0)
+        w2.push((math.veletlen() * 2.0 - 1.0) * s2)
+    return Halo(n: n, r: r, w1: w1, b1: b1, w2: w2, b2: 0.0)
+
+fn rejtett(h: Halo, x: [float]) -> [float]
+    a: [float] = []
+    for j in 0..h.r
+        s := h.b1[j]
+        for i in 0..h.n
+            s = s + h.w1[j * h.n + i] * x[i]
+        a.push(th(s))
+    return a
+
+fn kimenet(h: Halo, a: [float]) -> float
+    s := h.b2
+    for j in 0..h.r
+        s = s + h.w2[j] * a[j]
+    return szigmoid(s)
+
+pub fn josol(h: Halo, x: [float]) -> float
+    return kimenet(h, rejtett(h, x))
+
+# Egy tanítólépés: y = 1.0 (előbb fel) vagy 0.0 (előbb le).
+pub fn tanit(h: Halo, x: [float], y: float, rata: float, l2: float) -> Halo
+    a := rejtett(h, x)
+    o := kimenet(h, a)
+    d := o - y                    # keresztentrópia + szigmoid: a kimeneti gradiens
+    w1 := h.w1
+    b1 := h.b1
+    w2 := h.w2
+    for j in 0..h.r
+        dr := d * w2[j] * (1.0 - a[j] * a[j])
+        w2[j] = w2[j] - rata * (d * a[j] + l2 * w2[j])
+        for i in 0..h.n
+            k := j * h.n + i
+            w1[k] = w1[k] - rata * (dr * x[i] + l2 * w1[k])
+        b1[j] = b1[j] - rata * dr
+    return Halo(n: h.n, r: h.r, w1: w1, b1: b1, w2: w2, b2: h.b2 - rata * d)
+
+fn szamsor(xs: [float]) -> string
+    return xs.map(v => string(v)).osszefuz(" ")
+
+# Szöveges mentés: fejléc, méret, tanult minták száma, majd a súlyok soronként.
+pub fn szovegge(h: Halo, tanult: int) -> string
+    return (FEJLEC + "\n" + string(h.n) + " " + string(h.r) + " " + string(tanult) + "\n"
+            + szamsor(h.w1) + "\n" + szamsor(h.b1) + "\n" + szamsor(h.w2) + "\n" + string(h.b2) + "\n")
+
+fn szamok(s: string, db: int) -> [float]!
+    xs: [float] = []
+    for t in s.darabol("")
+        v := try t.tort()
+        xs.push(v)
+    if len(xs) != db
+        return hiba("hibás elemszám (" + string(len(xs)) + " helyett " + string(db) + ")")
+    return xs
+
+pub record Betoltott
+    modell: Halo
+    tanult: int
+
+pub fn szovegbol(s: string) -> Betoltott!
+    sorok := s.darabol("\n")
+    if len(sorok) < 6 or sorok[0].levag() != FEJLEC
+        return hiba("nem Aurela-hálófájl")
+    m := sorok[1].darabol("")
+    if len(m) != 3
+        return hiba("hibás méretsor")
+    n := try m[0].egesz()
+    r := try m[1].egesz()
+    tanult := try m[2].egesz()
+    w1 := try szamok(sorok[2], n * r)
+    b1 := try szamok(sorok[3], r)
+    w2 := try szamok(sorok[4], r)
+    b2 := try sorok[5].levag().tort()
+    return Betoltott(modell: Halo(n: n, r: r, w1: w1, b1: b1, w2: w2, b2: b2), tanult: tanult)

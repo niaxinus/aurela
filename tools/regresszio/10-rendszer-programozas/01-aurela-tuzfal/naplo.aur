@@ -1,0 +1,59 @@
+module naplo
+use io (print)
+use rendszer
+
+# Színes konzolkimenet + naplófájl (soronként, időbélyeggel, körönként egyszerre kiírva).
+
+esc := ""
+fajlnev := ""
+puffer: [string] = []
+belyeg := ""
+
+pub async fn indit(ut: string, szines: bool)
+    fajlnev = ut
+    if szines
+        esc = await rendszer.kimenet("printf", ["\\033"]) else => ""
+
+pub fn idobelyeg(s: string)
+    belyeg = s
+
+pub fn szin(kod: string, s: string) -> string
+    if esc != ""
+        return esc + "[" + kod + "m" + s + esc + "[0m"
+    return s
+
+fn ir(jel: string, kod: string, uzenet: string)
+    sorok := uzenet.darabol("\n")
+    print(szin("2", belyeg) + " " + szin(kod, jel + " " + sorok[0]))
+    for i, s in sorok
+        if i > 0
+            print(szin("2", "                      │ ") + s)
+    puffer.push(belyeg + " " + jel + " " + uzenet.csere("\n", "\n    | "))
+
+pub fn info(u: string)
+    ir("·", "0", u)
+
+pub fn jo(u: string)
+    ir("✔", "32", u)
+
+pub fn figyel(u: string)
+    ir("⚠", "33", u)
+
+pub fn riaszt(u: string)
+    ir("✖", "1;31", u)
+
+pub fn kritikus(u: string)
+    ir("‼", "1;37;41", u)
+
+# Csak a konzolra (parancsok válasza), a naplóba nem.
+pub fn ki(u: string)
+    print(u)
+
+pub async fn urit()
+    if fajlnev == "" or len(puffer) == 0
+        return
+    args := ["-c", "f=$1; shift; printf '%s\\n' \"$@\" >> \"$f\"", "sh", fajlnev]
+    for s in puffer
+        args.push(s)
+    puffer = []
+    await rendszer.kimenet("sh", args) else e => print("napló írási hiba: " + e)

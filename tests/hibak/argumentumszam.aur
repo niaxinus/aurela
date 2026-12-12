@@ -1,0 +1,5 @@
+# hiba: 5:11: a(z) 'f' 1 argumentumot vár, de 2 kapott
+fn f(a: int) -> int
+    return a
+fn main()
+    x := f(1, 2)

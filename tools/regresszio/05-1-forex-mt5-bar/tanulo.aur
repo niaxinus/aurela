@@ -1,0 +1,122 @@
+module tanulo
+use halo
+use beallitas
+use protokoll
+
+# Online tanulás barról barra, előre haladva: minden bar irányát előbb megjósoljuk (a
+# jóslat és a virtuális kötés ekkor rögzül), és csak a bar lezárulta után tanulunk belőle.
+# Így a virtuális kötések eredménye becsületes, mintán kívüli mérés – ez a kereskedés kapuja.
+#
+# Egy már egyszer megtanult bar (pl. újracsatlakozáskor újra megkapott előzmény) nem tanít
+# még egyszer, és virtuális kötésként sem számít.
+
+b := beallitas.ALAP
+pont := 0.00001
+modell := halo.URES
+tanult := 0
+utolso_ido := 0                # az utoljára megtanult bar ideje
+van_fuggo := false             # van-e jóslat a következő barra
+fuggo_x: [float] = []
+fuggo_irany := 0               # a virtuális kötés iránya a következő barra (0: nincs)
+fuggo_sl := 0.0                # pontban
+fuggo_tp := 0.0
+virt_eredmenyek: [float] = []  # az utolsó virtuális kötések eredménye (pont, spreaddel)
+virt_osszes := 0
+
+pub fn beallit(be: beallitas.Beallitas, p: float, h: halo.Halo, t: int, ido: int, virt: [float])
+    b = be
+    pont = p
+    modell = h
+    tanult = t
+    utolso_ido = ido
+    van_fuggo = false
+    fuggo_x = []
+    fuggo_irany = 0
+    virt_eredmenyek = virt
+    virt_osszes = 0
+
+pub fn josol(x: [float]) -> float
+    return halo.josol(modell, x)
+
+# Jóslat a következő barra: a jellemzők és a virtuális kötés iránya (0: nincs jel).
+pub fn uj_minta(x: [float], irany: int, sl_pont: float, tp_pont: float)
+    van_fuggo = true
+    fuggo_x = x
+    fuggo_irany = irany
+    fuggo_sl = sl_pont
+    fuggo_tp = tp_pont
+
+pub fn van_josolat() -> bool
+    return van_fuggo
+
+# Egy bar lezárult: tanulás belőle és a virtuális kötés elszámolása.
+pub fn lezart_bar(bar: protokoll.Bar)
+    if not van_fuggo
+        return
+    van_fuggo = false
+    if bar.ido <= utolso_ido
+        return
+    y := 0.0
+    if bar.c > bar.o
+        y = 1.0
+    modell = halo.tanit(modell, fuggo_x, y, b.tanulasi_rata, b.l2)
+    tanult = tanult + 1
+    utolso_ido = bar.ido
+    if fuggo_irany != 0
+        virt_lezar(virt_eredmeny(bar, fuggo_irany, fuggo_sl, fuggo_tp))
+
+# A bar nyitásán nyitott, a végén zárt kötés eredménye pontban. Hogy a baron belül előbb a
+# csúcs vagy a mélypont jött-e, nem tudjuk: óvatosan az SL-t vesszük előbbre.
+fn virt_eredmeny(bar: protokoll.Bar, irany: int, sl: float, tp: float) -> float
+    kedvezo := (bar.h - bar.o) / pont
+    kedvezotlen := (bar.o - bar.l) / pont
+    if irany < 0
+        kedvezo = (bar.o - bar.l) / pont
+        kedvezotlen = (bar.h - bar.o) / pont
+    e := (bar.c - bar.o) * float(irany) / pont
+    if kedvezotlen >= sl
+        e = -sl
+    elif kedvezo >= tp
+        e = tp
+    return e - bar.spread
+
+fn virt_lezar(e: float)
+    virt_eredmenyek.push(e)
+    if len(virt_eredmenyek) > b.virt_ablak
+        virt_eredmenyek.torol(0)
+    virt_osszes = virt_osszes + 1
+
+pub fn virt_db() -> int
+    return len(virt_eredmenyek)
+
+pub fn virt_uj_db() -> int
+    return virt_osszes
+
+pub fn virt_lista() -> [float]
+    return virt_eredmenyek
+
+pub fn virt_atlag() -> float
+    if len(virt_eredmenyek) == 0
+        return 0.0
+    s := 0.0
+    for e in virt_eredmenyek
+        s = s + e
+    return s / float(len(virt_eredmenyek))
+
+pub fn virt_nyero_arany() -> float
+    if len(virt_eredmenyek) == 0
+        return 0.0
+    db := 0
+    for e in virt_eredmenyek
+        if e > 0.0
+            db = db + 1
+    return float(db) / float(len(virt_eredmenyek))
+
+pub fn tanult_db() -> int
+    return tanult
+
+pub fn utolso_tanult_ido() -> int
+    return utolso_ido
+
+pub fn aktualis() -> halo.Halo
+    return modell

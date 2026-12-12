@@ -1,0 +1,267 @@
+module main
+use io (print)
+use futtato
+use naplo
+use lemez (Lemez, Forras, particio_ut)
+use particio
+use masolas (Alkotetek, REGI, UJ, UJ_BOOT)
+use konfig
+use seged (igazit, meret, egesz)
+
+# SSD-költöztető: a futó CachyOS (btrfs + Limine) átvitele egy másik lemezre.
+# Alapból PRÓBA mód: csak kiírja, mit tenne. Élesben: sudo ... --vegrehajt --cel /dev/...
+
+const VERZIO = "1.0"
+const NAPLOFAJL = "/root/ssd_koltozes.log"
+const LEPESEK = ["partíciók törlése és létrehozása", "formázás", "alkötetek másolása (send | receive)",
+    "EFI (/boot) másolása", "UUID-k átírása az új lemezen", "UEFI-bejegyzés", "ellenőrzés"]
+
+aktualis := 0
+
+fn sugo()
+    print("SSD-költöztető " + VERZIO + " – a futó rendszer átvitele egy másik lemezre (Aurela)")
+    print("")
+    print("  ./ssd_koltozes [--cel /dev/X]                    próba mód: kiírja a teljes tervet, semmit nem módosít")
+    print("  sudo ./ssd_koltozes --vegrehajt --cel /dev/X     éles futás – a CÉL LEMEZ MINDEN ADATA TÖRLŐDIK")
+    print("  sudo ./ssd_koltozes --vegrehajt --cel /dev/X --folytat N   folytatás az N. lépéstől (hiba után)")
+    print("")
+    print("Lépések:")
+    for i, l in LEPESEK
+        print("  " + string(i + 1) + ". " + l)
+    print("")
+    print("Egyéb: --szintelen (színek nélkül), -h / --sugo")
+    print("A forrás lemezhez nem nyúl (csak ideiglenes, csak olvasható pillanatképet készít, amit utána töröl).")
+
+fn hasznalati_hiba(u: string)
+    print("✖ " + u + "   (súgó: --sugo)")
+    io.kilep(2)
+
+fn sor(cimke: string, ertek: string)
+    naplo.ki("  " + igazit(cimke, 22) + ertek)
+
+fn forras_kiir(f: Forras)
+    sor("lemez", f.lemez)
+    sor("gyökér (btrfs)", f.btrfs + "  UUID " + f.btrfs_uuid + "  alkötet " + f.gyoker_alkotet)
+    sor("/boot (EFI)", f.esp + "  UUID " + f.esp_uuid)
+    sor("foglalt", meret(f.foglalt) + " (btrfs) + " + meret(f.esp_foglalt) + " (/boot)")
+
+fn cel_kiir(c: Lemez)
+    sor("lemez", c.ut + "  " + c.modell + "  " + meret(c.meret))
+    if len(c.particiok) == 0
+        sor("jelenlegi tartalom", "(nincs partíció)")
+    for i, p in c.particiok
+        cimke := ""
+        if i == 0
+            cimke = "jelenlegi tartalom"
+        fs := p.fstype
+        if fs == ""
+            fs = "?"
+        sor(cimke, igazit("/dev/" + p.nev, 16) + igazit(fs, 11) + meret(p.meret))
+    hely := c.meret - lemez.ESP_MIB * 1024 * 1024
+    sor("új felosztás", "p1 " + string(lemez.ESP_MIB) + " MiB EFI (vfat, /boot) + p2 ~" + meret(hely) + " btrfs")
+
+fn alkotet_kiir(a: Alkotetek)
+    sor("alkötetek (teljes)", a.felso.osszefuz(" "))
+    if a.csak_fstab
+        sor("beágyazott alkötetek", "(csak rootként látszanak – éles futáskor ezeket is kezeli)")
+    elif len(a.beagyazott) > 0
+        sor("beágyazott (üresen)", a.beagyazott.osszefuz(" "))
+    if a.kihagyott > 0
+        sor("snapper-pillanatképek", string(a.kihagyott) + " db – NEM kerülnek át (az új rendszer tisztán indul)")
+
+async fn lepes_cim(n: int)
+    aktualis = n
+    await naplo.cim(string(n) + "/" + string(len(LEPESEK)) + "  " + LEPESEK[n - 1])
+
+async fn csatolasok(f: Forras, cel_ut: string, boot_is: bool) -> !
+    try await masolas.csatol(f.btrfs, REGI, "subvolid=5,noatime")
+    try await masolas.csatol(particio_ut(cel_ut, 2), UJ, "compress=zstd:1,noatime")
+    if boot_is
+        try await masolas.csatol(particio_ut(cel_ut, 1), UJ_BOOT, "umask=0077")
+
+async fn lecsatolasok()
+    await masolas.lecsatol(UJ_BOOT)
+    await masolas.lecsatol(UJ)
+    await masolas.lecsatol(REGI)
+
+# A lépések futtatása. Az eredmény "" ha minden rendben, különben a figyelmeztetés szövege.
+async fn vegrehajt(f: Forras, cel: Lemez, a: Alkotetek, tol: int) -> string!
+    if tol <= 1
+        await lepes_cim(1)
+        try await particio.torol_es_particional(cel)
+    if tol <= 2
+        await lepes_cim(2)
+        try await particio.formaz(cel.ut)
+    await naplo.cim("csatolás")
+    try await csatolasok(f, cel.ut, true)
+    if tol <= 3
+        await lepes_cim(3)
+        for nev in a.felso
+            try await masolas.masol_alkotet(nev)
+        for ut in a.beagyazott
+            try await masolas.beagyazott_letrehoz(ut)
+    if tol <= 4
+        await lepes_cim(4)
+        try await masolas.boot_masol()
+    if tol <= 5
+        await lepes_cim(5)
+        try await konfig.uuid_csere(f, cel.ut)
+    if tol <= 6
+        await lepes_cim(6)
+        try await konfig.uefi(cel.ut)
+    figyelmeztetes := ""
+    await lepes_cim(7)
+    if futtato.eles_mod()
+        if not await masolas.ellenoriz(a)
+            figyelmeztetes = "az ellenőrzés eltérést talált – nézd át a fenti sorokat"
+    else
+        naplo.ki("  (éles futáskor: alkötetenkénti méret-összevetés és a /boot fájlszámának ellenőrzése)")
+    await naplo.cim("lecsatolás")
+    await lecsatolasok()
+    return figyelmeztetes
+
+fn zaro_tanacsok(cel: Lemez)
+    print("")
+    print("Teendők:")
+    print("  1. Indítsd újra a gépet, és a BIOS/UEFI menüben (gyakran F2/Del, egyszeri választás: F12)")
+    print("     tedd első helyre a(z) „" + konfig.CIMKE + "” bejegyzést / a(z) " + cel.modell + " lemezt.")
+    print("     (Az efibootmgr az új bejegyzést már a bootsorrend elejére tette.)")
+    print("  2. Indulás után ellenőrizd:   findmnt /     (" + particio_ut(cel.ut, 2) + " kell legyen)")
+    print("                                df -h /       (~" + meret(cel.meret - lemez.ESP_MIB * 1024 * 1024) + ")")
+    print("  3. A limine.conf régi pillanatkép-bejegyzései az új lemezen nem működnek;")
+    print("     frissítés:  sudo limine-snapper-sync   (vagy a következő snapper-pillanatképnél magától).")
+    print("  4. Ha valami nem indul: a BIOS-ban válaszd újra a régi lemezt – az érintetlen maradt.")
+    print("  5. Nem kötelező: a már nem létező Windows/ubuntu UEFI-bejegyzések törlése:")
+    print("     sudo efibootmgr   (lista),  sudo efibootmgr -b XXXX -B   (törlés)")
+
+fn main()
+    args := io.argumentumok()
+    eles := false
+    cel_ut := ""
+    tol := 1
+    szines := true
+    i := 0
+    while i < len(args)
+        a := args[i]
+        if a == "-h" or a == "--sugo" or a == "--help"
+            sugo()
+            return
+        elif a == "--vegrehajt"
+            eles = true
+        elif a == "--szintelen"
+            szines = false
+        elif a == "--cel" or a == "--folytat"
+            if i + 1 >= len(args)
+                hasznalati_hiba(a + " után érték kell")
+            ertek := args[i + 1]
+            i = i + 1
+            if a == "--cel"
+                cel_ut = ertek
+            else
+                tol = ertek.egesz() else => -1
+                if tol < 1 or tol > len(LEPESEK)
+                    hasznalati_hiba("a --folytat értéke 1.." + string(len(LEPESEK)) + " lehet")
+        else
+            hasznalati_hiba("ismeretlen kapcsoló: " + a)
+        i = i + 1
+
+    uid := await futtato.kerdez("id", ["-u"]) else => "1000"
+    root := uid.levag() == "0"
+    if eles and not root
+        hasznalati_hiba("az éles futáshoz root jog kell:  sudo ./ssd_koltozes --vegrehajt --cel ...")
+    if eles
+        await naplo.indit(NAPLOFAJL, szines)
+    else
+        await naplo.indit("", szines)
+
+    if eles
+        print(naplo.szin("1;31", "SSD-költöztető " + VERZIO + " – ÉLES MÓD"))
+    else
+        print(naplo.szin("1;32", "SSD-költöztető " + VERZIO + " – PRÓBA MÓD (semmi nem módosul)"))
+
+    f := await lemez.forras() else e =>
+        print("✖ " + e)
+        io.kilep(1)
+        return
+    print("")
+    print(naplo.szin("1", "Forrás (a futó rendszer – csak olvasom):"))
+    forras_kiir(f)
+
+    if cel_ut == ""
+        jeloltek := (await lemez.lemezek()).filter(l => l != f.lemez)
+        if eles or len(jeloltek) != 1
+            print("")
+            print("Add meg a cél lemezt:  --cel <lemez>   Lehetséges lemezek: " + jeloltek.osszefuz(", "))
+            io.kilep(2)
+        cel_ut = jeloltek[0]
+        print("")
+        print("(nincs --cel megadva; a próbához az egyetlen másik lemezt használom: " + cel_ut + ")")
+    if not cel_ut.kezdodik("/dev/")
+        cel_ut = "/dev/" + cel_ut
+
+    cel := await lemez.beolvas(cel_ut) else e =>
+        print("✖ " + e)
+        io.kilep(1)
+        return
+    print("")
+    print(naplo.szin("1", "Cél (ez a lemez TÖRLŐDIK):"))
+    cel_kiir(cel)
+
+    a := await masolas.alkotetek()
+    print("")
+    print(naplo.szin("1", "Amit átviszek:"))
+    alkotet_kiir(a)
+
+    gondok := await lemez.ellenoriz(cel, f)
+    print("")
+    if len(gondok) > 0
+        print(naplo.szin("1;31", "Biztonsági ellenőrzés: NEM MEHET"))
+        for g in gondok
+            print(naplo.szin("31", "  ✖ " + g))
+        io.kilep(1)
+    print(naplo.szin("32", "Biztonsági ellenőrzés: rendben (nem a futó rendszer lemeze, nincs csatolva, elég a hely)"))
+
+    nev := cel.ut.szelet(5, len(cel.ut))
+    if eles
+        print("")
+        tartalom: [string] = []
+        for p in cel.particiok
+            if p.fstype != ""
+                tartalom.push(p.fstype)
+        if tol <= 2
+            print(naplo.szin("1;31", "FIGYELEM: a(z) " + cel.ut + " (" + cel.modell + ") MINDEN adata véglegesen törlődik!"))
+            if len(tartalom) > 0
+                print(naplo.szin("1;31", "Jelenleg rajta: " + tartalom.osszefuz(", ") + "  (BitLocker = Windows, ext4 = Linux)"))
+        else
+            print(naplo.szin("1;33", "Folytatás a(z) " + string(tol) + ". lépéstől a(z) " + cel.ut + " lemezen."))
+        print("A megerősítéshez írd be pontosan:  TOROLD " + nev)
+        valasz := await io.sor()
+        if valasz.levag() != "TOROLD " + nev
+            print("Megszakítva – semmi nem változott.")
+            io.kilep(1)
+        await naplo.info("indul: " + f.lemez + " → " + cel.ut + ", " + string(tol) + ". lépéstől; napló: " + NAPLOFAJL)
+
+    futtato.beallit(eles)
+    if not eles
+        print("")
+        print(naplo.szin("1", "Ezt futtatnám (sudo ./ssd_koltozes --vegrehajt --cel " + cel.ut + "):"))
+
+    figy := await vegrehajt(f, cel, a, tol) else e =>
+        print("")
+        print(naplo.szin("1;31", "✖ HIBA a(z) " + string(aktualis) + ". lépésben: " + e))
+        print("A régi lemez érintetlen. A hiba elhárítása után folytatható:")
+        print("  sudo ./ssd_koltozes --vegrehajt --cel " + cel.ut + " --folytat " + string(aktualis))
+        print("(Az ideiglenes csatolások maradnak: " + REGI + ", " + UJ + ", " + UJ_BOOT + ")")
+        io.kilep(1)
+        return
+
+    print("")
+    if not eles
+        print(naplo.szin("1;32", "Próba vége – semmi nem módosult."))
+        print("Élesben:  sudo ./ssd_koltozes --vegrehajt --cel " + cel.ut)
+        return
+    if figy != ""
+        await naplo.figyel(figy)
+    else
+        await naplo.jo("KÉSZ – a rendszer átkerült a(z) " + cel.ut + " lemezre.")
+    zaro_tanacsok(cel)

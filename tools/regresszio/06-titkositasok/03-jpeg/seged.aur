@@ -1,0 +1,85 @@
+module seged
+use bit
+use fajl
+use rendszer
+use ido
+use math
+
+# Hexa átalakítás és szöveg <-> bájt konverzió.
+
+const HEXJEGYEK = "0123456789abcdef"
+
+# Bájtok kisbetűs hexa szövegként.
+pub fn hexa(b: [int]) -> string
+    darabok: [string] = []
+    for x in b
+        darabok.push(HEXJEGYEK[bit.jobbra(x, 4)] + HEXJEGYEK[bit.es(x, 15)])
+    return darabok.osszefuz("")
+
+# Hexa szöveg bájtokká (a szóközöket és sortöréseket kihagyja).
+pub fn hexabol(s: string) -> [int]!
+    ki: [int] = []
+    felso := -1
+    for ch in s.kisbetus()
+        if ch == " " or ch == "\n" or ch == "\t"
+            continue
+        j := HEXJEGYEK.keres(ch)
+        if j < 0
+            return hiba("érvénytelen hexa karakter: „" + ch + "”")
+        if felso < 0
+            felso = j
+        else
+            ki.push(felso * 16 + j)
+            felso = -1
+    if felso >= 0
+        return hiba("páratlan számú hexa jegy")
+    return ki
+
+# n bájtos big-endian szám a lista poz. helyétől.
+pub fn szam(b: [int], poz: int, n: int) -> int
+    x := 0
+    for i in 0..n
+        x = bit.vagy(bit.balra(x, 8), b[poz + i])
+    return x
+
+# Az x szám n bájton, big-endian sorrendben a lista végére.
+pub fn hozzafuz_szam(b: [int], x: int, n: int) -> [int]
+    ki := b
+    for i in 0..n
+        ki.push(bit.es(bit.jobbra(x, 8 * (n - 1 - i)), 0xFF))
+    return ki
+
+pub fn osszefuz(a: [int], b: [int]) -> [int]
+    ki := a
+    for x in b
+        ki.push(x)
+    return ki
+
+fn ideiglenes_ut() -> string
+    return "/tmp/jpegtitok-" + string(ido.most()) + "-" + string(math.veletlen_egesz(0, 1_000_000_000)) + ".tmp"
+
+# A szöveg UTF-8 bájtjai (az Aurelában nincs közvetlen karakterkód-függvény,
+# ezért egy ideiglenes fájlon át: szövegként írjuk, bájtokként olvassuk).
+pub async fn szoveg_bajtjai(s: string) -> [int]!
+    ut := ideiglenes_ut()
+    try await fajl.ir(ut, s)
+    b := await fajl.olvas_bajtok(ut) else e =>
+        await torol(ut)
+        return hiba(e)
+    await torol(ut)
+    return b
+
+# Bájtok UTF-8 szövegként (ugyanúgy, ideiglenes fájlon át).
+pub async fn bajtok_szovegge(b: [int]) -> string!
+    ut := ideiglenes_ut()
+    try await fajl.ir_bajtok(ut, b)
+    s := await fajl.olvas(ut) else e =>
+        await torol(ut)
+        return hiba(e)
+    await torol(ut)
+    return s
+
+async fn torol(ut: string)
+    kod := await rendszer.futtat("rm", ["-f", ut]) else => -1
+    if kod != 0
+        return

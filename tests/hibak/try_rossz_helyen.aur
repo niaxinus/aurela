@@ -1,0 +1,7 @@
+# hiba: 5:12: a try csak T! visszatérési típusú függvényben (vagy a main-ben) használható; helyben: ... else e => ...
+fn f() -> int!
+    return 1
+fn g() -> int
+    return try f()
+fn main()
+    g()

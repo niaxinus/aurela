@@ -1,0 +1,4 @@
+# hiba: 4:3: a behúzás nem illeszkedik egyik külső blokk szintjéhez sem
+fn main()
+    x := 1
+  y := 2

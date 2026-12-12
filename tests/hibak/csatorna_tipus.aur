@@ -1,0 +1,3 @@
+# hiba: 3:19: a csatorna elemtípusa nem kikövetkeztethető; írd ki: csatorna[int](16) vagy cs: Csatorna[int] = csatorna(16)
+fn main()
+    cs := csatorna(4)

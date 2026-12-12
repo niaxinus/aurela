@@ -1,0 +1,208 @@
+module gyakorlas
+use io (print)
+use math
+use konzol
+use adatbazis (q)
+use eszperanto
+use tanulas
+use hang
+
+# Mondatfordítás és vizsgaszerű feleletválasztós teszt.
+
+fn tema_feltetel(tema: string, elotag: string) -> string
+    if tema == ""
+        return ""
+    return " AND " + elotag + "tema=" + q(tema)
+
+# ── Mondatfordítás ──
+pub async fn mondatok()
+    tema := await adatbazis.beallitas("tema", "")
+    konzol.torol()
+    konzol.cim("Mondatgyakorlás")
+    print("  1) magyarról eszperantóra (írásbeli fordítás – vizsgaszerű)")
+    print("  2) eszperantóról magyarra (szövegértés)")
+    print("  0) vissza")
+    print("")
+    irany := await konzol.valaszt("  Választás: ", 2)
+    if irany <= 0
+        return
+    sorok := await adatbazis.lekerdez("SELECT eo, hu, szo_id FROM mondatok WHERE 1=1" +
+        tema_feltetel(tema, "") + " ORDER BY random() LIMIT 10") else e =>
+        print(konzol.piros("Adatbázis-hiba: " + e))
+        return
+    if len(sorok) == 0
+        await konzol.enter("  Nincs mondat ehhez a témához. [Enter] ")
+        return
+    pont := 0
+    db := 0
+    for i, m in sorok
+        forras := m[1]
+        cel := m[0]
+        if irany == 2
+            forras = m[0]
+            cel = m[1]
+        konzol.torol()
+        konzol.cim("Mondatgyakorlás  " + string(i + 1) + "/" + string(len(sorok)))
+        if irany == 1
+            print("  Fordítsd le eszperantóra (x-írás is jó: cx = ĉ, sx = ŝ, ux = ŭ ...):")
+        else
+            print("  Mit jelent magyarul?")
+        print("")
+        print("    " + konzol.kek(forras))
+        print("")
+        if irany == 2
+            hang.mond("eo", forras)
+        v := await konzol.beker("  > ")
+        if v == "q" or v == "Q"
+            break
+        print("")
+        print("  Helyes:  " + konzol.zold(cel))
+        if irany == 1
+            hang.mond("eo", cel)
+        db = db + 1
+        if v == ""
+            print(konzol.halvany("  (nem írtál választ)"))
+        elif irany == 1
+            e := eszperanto.egyezes(v, cel)
+            if eszperanto.normal(v) == eszperanto.normal(cel)
+                print("  " + konzol.zold("Pontos! ✓"))
+                pont = pont + 1
+            elif e >= 75
+                print("  " + konzol.sarga("Majdnem! (" + string(e) + "% egyezik)"))
+                print("  Hiányzó / eltérő szavak: " + konzol.piros(eszperanto.hianyzok(v, cel).osszefuz(" ")))
+            else
+                print("  " + konzol.piros("Még gyakorold. (" + string(e) + "% egyezik)"))
+                print("  Hiányzó / eltérő szavak: " + konzol.piros(eszperanto.hianyzok(v, cel).osszefuz(" ")))
+            print(konzol.halvany("  Ellenőrizd a végződéseket: -j (többes szám), -n (tárgyeset), -as/-is/-os (igeidő)."))
+        else
+            if await konzol.igen("  Jól értetted?", true)
+                pont = pont + 1
+        print("")
+        vege := false
+        while true
+            kov := await konzol.enter("  [Enter] következő    [m] meghallgat (eo)    [d] drill (eo + hu)    [q] vége ")
+            kov = kov.kisbetus()
+            if kov == "m"
+                hang.mond("eo", m[0])
+            elif kov == "d"
+                await hang.mond_vegig("eo", m[0])
+                await hang.mond_vegig("hu", m[1])
+            else
+                vege = kov == "q"
+                break
+        hang.csend()
+        if vege
+            break
+    if db == 0
+        return
+    await adatbazis.vegrehajt("INSERT INTO naplo(ido,nap,mod,ertekeles) VALUES(unixepoch(),date('now','localtime'),'mondat'," +
+        string(pont) + ");") else => print("")
+    konzol.torol()
+    konzol.cim("Mondatgyakorlás – eredmény")
+    print("  " + string(pont) + " / " + string(db) + " helyes  (" + konzol.szazalek(pont, db) + ")")
+    print("")
+    await konzol.enter("  [Enter] vissza a menübe ")
+
+# ── Vizsgateszt ──
+const KERDESEK = 20
+const BETUK: [string] = ["A", "B", "C", "D"]
+
+pub async fn teszt()
+    tema := await adatbazis.beallitas("tema", "")
+    konzol.torol()
+    konzol.cim("Vizsgateszt")
+    print("  " + string(KERDESEK) + " feleletválasztós kérdés vegyesen (eszperantó → magyar és fordítva).")
+    print("  A sikeres vizsgához legalább 60% kell. A rontott szavak bekerülnek a mai ismétlésbe.")
+    if tema != ""
+        print("  Téma: " + tema)
+    print("")
+    if not await konzol.igen("  Kezdhetjük?", true)
+        return
+    szavak := await adatbazis.lekerdez("SELECT id, eo, hu, szofaj FROM szavak s WHERE 1=1" +
+        tema_feltetel(tema, "s.") + " ORDER BY random() LIMIT " + string(KERDESEK)) else e =>
+        print(konzol.piros("Adatbázis-hiba: " + e))
+        return
+    if len(szavak) < 4
+        await konzol.enter("  Ehhez a témához túl kevés szó van. [Enter] ")
+        return
+    pont := 0
+    megvalaszolt := 0
+    rontott: [string] = []
+    for i, sz in szavak
+        eo_hu := math.veletlen_egesz(0, 2) == 0
+        kerdes := sz[2]
+        helyes := sz[1]
+        oszlop := "eo"
+        if eo_hu
+            kerdes = sz[1]
+            helyes = sz[2]
+            oszlop = "hu"
+        rossz := await adatbazis.lekerdez("SELECT DISTINCT " + oszlop + " FROM szavak WHERE id<>" + sz[0] +
+            " AND " + oszlop + "<>" + q(helyes) + " ORDER BY (szofaj=" + q(sz[3]) + ") DESC, random() LIMIT 3") else => []
+        valaszok: [string] = []
+        for r in rossz
+            valaszok.push(r[0])
+        jo := math.veletlen_egesz(0, len(valaszok) + 1)
+        valaszok.beszur(jo, helyes)
+
+        konzol.torol()
+        konzol.cim("Vizsgateszt  " + string(i + 1) + "/" + string(len(szavak)) + "   pont: " + string(pont))
+        if eo_hu
+            print("  Mit jelent?")
+        else
+            print("  Hogy mondjuk eszperantóul?")
+        print("")
+        print("    " + konzol.kek(kerdes))
+        print("")
+        if eo_hu
+            hang.mond("eo", kerdes)
+        for j, v in valaszok
+            print("    " + konzol.felkover(BETUK[j]) + ")  " + v)
+        print("")
+        tipp := -1
+        while tipp < 0
+            s := await konzol.beker("  Válasz [A-D, q = kilépés]: ")
+            s = s.nagybetus()
+            if s == "Q"
+                tipp = 99
+            else
+                tipp = BETUK.keres(s)
+                if tipp < 0 or tipp >= len(valaszok)
+                    n := s.egesz() else => 0
+                    tipp = n - 1
+                if tipp < 0 or tipp >= len(valaszok)
+                    tipp = -1
+        if tipp == 99
+            break
+        megvalaszolt = megvalaszolt + 1
+        if tipp == jo
+            pont = pont + 1
+            print("  " + konzol.zold("Helyes! ✓"))
+        else
+            print("  " + konzol.piros("Nem. ") + "A helyes válasz: " + konzol.zold(BETUK[jo] + ") " + helyes))
+            rontott.push(sz[1] + " = " + sz[2])
+            await adatbazis.vegrehajt("UPDATE tanulas SET esedekes=unixepoch(), hibas=hibas+1 WHERE szo_id=" + sz[0]) else => print("")
+        await adatbazis.vegrehajt("INSERT INTO naplo(ido,nap,szo_id,mod,ertekeles) VALUES(unixepoch()," +
+            "date('now','localtime')," + sz[0] + ",'teszt'," + string(int(tipp == jo)) + ");") else => print("")
+        await konzol.enter("  [Enter] tovább ")
+
+    db := megvalaszolt
+    if db == 0
+        return
+    konzol.torol()
+    konzol.cim("Vizsgateszt – eredmény")
+    arany := float(pont) / float(db)
+    print("  Pontszám: " + konzol.felkover(string(pont) + " / " + string(db)) + "   " + konzol.sav(arany, 30) +
+        "  " + konzol.szazalek(pont, db))
+    print("")
+    if arany >= 0.6
+        print("  " + konzol.zold("Megfelelt! Gratulon! (Gratulálok!)"))
+    else
+        print("  " + konzol.piros("Még nem érte el a 60%-ot.") + " Ismételd a szókártyákat, és próbáld újra!")
+    if len(rontott) > 0
+        print("")
+        print("  " + konzol.sarga("Ezeket érdemes átnézni:"))
+        for r in rontott
+            print("    • " + r)
+    print("")
+    await konzol.enter("  [Enter] vissza a menübe ")

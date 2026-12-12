@@ -1,0 +1,4 @@
+# hiba: 4:25: ez a függvény nem futtatható párhuzamosan: a(z) 'fajl.letezik' beépített függvény
+use fajl
+fn main()
+    ys := ["a"].par_map(n => fajl.letezik(n))

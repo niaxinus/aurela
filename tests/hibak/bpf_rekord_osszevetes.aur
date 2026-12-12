@@ -1,0 +1,12 @@
+# hiba: 8:10: a(z) 'szur' BPF-programban nem használható: rekordok összehasonlítása
+use bpf
+packed record P
+    a: u8
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    p := P(a: u8(1))
+    if p == p
+        return bpf.ELDOB
+    return bpf.ATENGED
+fn main()
+    x := 1

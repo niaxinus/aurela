@@ -1,0 +1,10 @@
+# futás: futásidejű hiba (8. sor): kezeletlen hiba: nincs beállítás
+use io
+fn f() -> int!
+    return hiba("nincs beállítás")
+
+x := 0
+init
+    x = try f()
+fn main()
+    io.print(x)

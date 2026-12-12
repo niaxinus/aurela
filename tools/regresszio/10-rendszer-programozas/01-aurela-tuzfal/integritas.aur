@@ -1,0 +1,223 @@
+module integritas
+use rendszer
+use seged (tized, egesz, tort)
+
+# Fájlintegritás-figyelő: a fontos rendszer- és felhasználói fájlok állapota
+# (módosítási idő, méret, jogok, tulajdonos, inode) és tartalmi ujjlenyomata (SHA-256).
+# A kritikus kis szövegfájlokról másolatot tart, így változáskor diffet is mutat.
+
+pub record Figyelt
+    ut: string
+    suly: float          # 0..1 – mennyire kritikus, ha itt változik valami
+    melyseg: int         # find -maxdepth
+
+pub record Valtozas
+    ut: string
+    tipus: string        # "új" | "módosult" | "törölve" | "jogok" | "érintve"
+    suly: float
+    reszlet: string      # pl. "644 → 4755", vagy diff
+    suid: bool           # SUID/SGID bit jelent meg
+
+const HASH_SULY = 0.8        # e fölötti súlynál ellenőriz tartalmat is
+const MENTES_MERET = 65536   # ennél kisebb kritikus fájlokról másolat (diffhez)
+
+figyeltek: [Figyelt] = []
+allapot: {string: string} = {}    # út → "mtime|méret|mód|tulaj|inode"
+ujjlenyomat: {string: string} = {} # út → sha256
+mentes_konyvtar := ""
+van_alap := false
+
+pub fn beallit(mentes: string)
+    mentes_konyvtar = mentes
+
+pub fn hozzaad(ut: string, suly: float, melyseg: int)
+    for f in figyeltek
+        if f.ut == ut
+            return
+    figyeltek.push(Figyelt(ut: ut, suly: suly, melyseg: melyseg))
+
+pub fn lista() -> [Figyelt]
+    return figyeltek
+
+pub fn fajlok_szama() -> int
+    return len(allapot)
+
+# Az alapértelmezett figyelt helyek (a figyelt.txt első létrehozásához).
+pub fn alap_lista(home: string) -> string
+    s := "# Aurela tűzfal – figyelt fájlok és könyvtárak\n"
+    s = s + "# formátum: útvonal  súly(0..1)  mélység   (a súly: mennyire kritikus a változás)\n"
+    s = s + "/etc/passwd 1.0 0\n/etc/shadow 1.0 0\n/etc/group 0.8 0\n/etc/gshadow 0.9 0\n"
+    s = s + "/etc/sudoers 1.0 0\n/etc/sudoers.d 1.0 1\n/etc/ssh 0.9 1\n/etc/pam.d 0.9 1\n"
+    s = s + "/etc/ld.so.preload 1.0 0\n/etc/crontab 0.9 0\n/etc/cron.d 0.9 1\n/var/spool/cron 0.9 2\n"
+    s = s + "/etc/systemd/system 0.8 2\n/etc/profile 0.7 0\n/etc/profile.d 0.7 1\n/etc/hosts 0.6 0\n"
+    s = s + "/etc/resolv.conf 0.4 0\n/usr/local/bin 0.7 1\n/usr/local/sbin 0.8 1\n/root/.ssh 1.0 1\n"
+    s = s + "/dev/shm 0.6 2\n"
+    s = s + home + "/.ssh 1.0 1\n"
+    s = s + home + "/.bashrc 0.7 0\n" + home + "/.zshrc 0.7 0\n" + home + "/.profile 0.7 0\n"
+    s = s + home + "/.bash_profile 0.7 0\n" + home + "/.config/autostart 0.8 1\n"
+    s = s + home + "/.config/systemd/user 0.8 2\n" + home + "/.local/bin 0.6 1\n"
+    return s
+
+pub fn lista_betolt(szoveg: string)
+    for sor in szoveg.darabol("\n")
+        s := sor.levag()
+        if s == "" or s.kezdodik("#")
+            continue
+        r := s.darabol("")
+        suly := 0.8
+        melyseg := 1
+        if len(r) >= 2
+            suly = tort(r[1])
+        if len(r) >= 3
+            melyseg = egesz(r[2])
+        hozzaad(r[0], suly, melyseg)
+
+# A leghosszabb illeszkedő figyelt gyökér súlya.
+pub fn suly_szamit(ut: string) -> float
+    legjobb := 0.5
+    hossz := -1
+    for f in figyeltek
+        if (ut == f.ut or ut.kezdodik(f.ut + "/")) and len(f.ut) > hossz
+            legjobb = f.suly
+            hossz = len(f.ut)
+    return legjobb
+
+fn mentes_ut(ut: string) -> string
+    return mentes_konyvtar + "/" + ut.csere("/", "%")
+
+fn suid_mod(mod: string) -> bool
+    if len(mod) < 4
+        return false
+    e := mod[0]
+    return e == "2" or e == "4" or e == "6"
+
+# --- külső segédprogramok, shell-idézés nélkül (argumentumlistával) ---
+async fn felsorol() -> string
+    args := ["-c", "while [ $# -gt 1 ]; do find \"$1\" -maxdepth \"$2\" -xdev \\( -type f -o -type l \\) -printf '%T@|%s|%m|%u|%i|%p\\n' 2>/dev/null; shift 2; done; exit 0", "sh"]
+    for f in figyeltek
+        args.push(f.ut)
+        args.push(string(f.melyseg))
+    ki := await rendszer.kimenet("sh", args) else => ""
+    return ki
+
+async fn hash_szamol(utak: [string]) -> {string: string}
+    ki: {string: string} = {}
+    if len(utak) == 0
+        return ki
+    args := ["-c", "sha256sum -- \"$@\" 2>/dev/null; exit 0", "sh"]
+    for u in utak
+        args.push(u)
+    szoveg := await rendszer.kimenet("sh", args) else => ""
+    for sor in szoveg.darabol("\n")
+        if len(sor) > 66
+            ki[sor.szelet(66, len(sor))] = sor.szelet(0, 64)
+    return ki
+
+# Másolat frissítése; ha volt korábbi, a diffet adja vissza.
+async fn mentes_diff(ut: string) -> string
+    if mentes_konyvtar == ""
+        return ""
+    m := mentes_ut(ut)
+    szkript := "if [ -f \"$1\" ]; then diff -u -- \"$1\" \"$2\" 2>/dev/null | tail -n +3 | head -n 30; fi; cp -- \"$2\" \"$1\" 2>/dev/null; chmod 600 \"$1\" 2>/dev/null; exit 0"
+    d := await rendszer.kimenet("sh", ["-c", szkript, "sh", m, ut]) else => ""
+    return d
+
+fn mentheto(ut: string, ertek: string) -> bool
+    r := ertek.darabol("|")
+    return len(r) >= 2 and egesz(r[1]) <= MENTES_MERET and suly_szamit(ut) >= HASH_SULY
+
+# Egy letapogatás: az előzőhöz képesti változások listája.
+pub async fn letapogat() -> [Valtozas]
+    szoveg := await felsorol()
+    uj: {string: string} = {}
+    for sor in szoveg.darabol("\n")
+        r := sor.darabol("|")
+        if len(r) < 6
+            continue
+        ut := r.szelet(5, len(r)).osszefuz("|")
+        uj[ut] = r[0] + "|" + r[1] + "|" + r[2] + "|" + r[3] + "|" + r[4]
+    valtozasok: [Valtozas] = []
+    if not van_alap
+        # első futás: alapvonal + ujjlenyomatok + másolatok
+        kritikus: [string] = []
+        for ut, a in uj
+            if suly_szamit(ut) >= HASH_SULY
+                kritikus.push(ut)
+            if mentheto(ut, a)
+                ki := await mentes_diff(ut)
+        ujjlenyomat = await hash_szamol(kritikus)
+        allapot = uj
+        van_alap = true
+        return valtozasok
+    ellenorizendo: [string] = []
+    for ut, a in uj
+        suly := suly_szamit(ut)
+        if not allapot.van(ut)
+            mod := a.darabol("|")[2]
+            valtozasok.push(Valtozas(ut: ut, tipus: "új", suly: suly, reszlet: "mód " + mod, suid: suid_mod(mod)))
+            if suly >= HASH_SULY
+                ellenorizendo.push(ut)
+        elif allapot[ut] != a
+            regi := allapot[ut].darabol("|")
+            most := a.darabol("|")
+            if regi[0] == most[0] and regi[1] == most[1] and regi[4] == most[4]
+                reszlet := ""
+                if regi[2] != most[2]
+                    reszlet = "mód " + regi[2] + " → " + most[2]
+                if regi[3] != most[3]
+                    reszlet = reszlet + " tulajdonos " + regi[3] + " → " + most[3]
+                valtozasok.push(Valtozas(ut: ut, tipus: "jogok", suly: suly, reszlet: reszlet.levag(),
+                    suid: suid_mod(most[2]) and not suid_mod(regi[2])))
+            else
+                reszlet := "méret " + regi[1] + " → " + most[1]
+                if regi[4] != most[4]
+                    reszlet = reszlet + ", új inode (lecserélték)"
+                valtozasok.push(Valtozas(ut: ut, tipus: "módosult", suly: suly, reszlet: reszlet,
+                    suid: suid_mod(most[2]) and not suid_mod(regi[2])))
+                if suly >= HASH_SULY
+                    ellenorizendo.push(ut)
+    for ut, a in allapot
+        if not uj.van(ut)
+            valtozasok.push(Valtozas(ut: ut, tipus: "törölve", suly: suly_szamit(ut), reszlet: "", suid: false))
+            if ujjlenyomat.van(ut)
+                ujjlenyomat.torol(ut)
+    # tartalmi ellenőrzés: ha csak az idő változott (touch), az "érintve", nem módosulás
+    if len(ellenorizendo) > 0
+        h := await hash_szamol(ellenorizendo)
+        ki: [Valtozas] = []
+        for v in valtozasok
+            if h.van(v.ut)
+                if v.tipus == "módosult" and ujjlenyomat.kap(v.ut, "") == h[v.ut]
+                    v.tipus = "érintve"
+                    v.reszlet = "a tartalom változatlan (sha256 egyezik)"
+                ujjlenyomat[v.ut] = h[v.ut]
+            if (v.tipus == "módosult" or v.tipus == "új") and mentheto(v.ut, uj[v.ut])
+                d := await mentes_diff(v.ut)
+                if d.levag() != ""
+                    v.reszlet = v.reszlet + "\n" + d
+            ki.push(v)
+        valtozasok = ki
+    for i, v in valtozasok
+        if v.suid
+            valtozasok[i].reszlet = "SUID/SGID-bit jelent meg! " + v.reszlet
+    allapot = uj
+    return valtozasok
+
+pub fn ment() -> string
+    sorok: [string] = []
+    for ut, a in allapot
+        sorok.push("F\t" + ut + "\t" + a)
+    for ut, h in ujjlenyomat
+        sorok.push("H\t" + ut + "\t" + h)
+    return sorok.osszefuz("\n") + "\n"
+
+pub fn betolt(szoveg: string)
+    for sor in szoveg.darabol("\n")
+        r := sor.darabol("\t")
+        if len(r) < 3
+            continue
+        if r[0] == "F"
+            allapot[r[1]] = r[2]
+            van_alap = true
+        elif r[0] == "H"
+            ujjlenyomat[r[1]] = r[2]

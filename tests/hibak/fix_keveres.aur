@@ -1,0 +1,5 @@
+# hiba: 5:12: a(z) '+' nem alkalmazható 'u8' és 'int' típusra – különböző számtípusok nem keverhetők; átváltás kiírva: u8(x), int(x), f32(x) …
+fn main()
+    a: u8 = 1
+    n := 5
+    b := a + n

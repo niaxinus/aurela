@@ -1,0 +1,64 @@
+# Rekordelemű lista és fix szélességű számok a GPU-n: a natív kód, a GPU-kernel (és a BPF) közös
+# rekordtípusokat használhat. A gazdagép a mezőket egymás után adja át; a GPU-n a rekord csak
+# olvasható. Az eredmény GPU-n és CPU-n ugyanaz.
+use gpu
+
+packed record Fej
+    forras: u32
+    port: u16
+    hossz: u16
+
+record Minta
+    x: f32
+    ok: bool
+    n: i8
+
+fn suly(f: Fej) -> int
+    if f.port == u16(22)
+        return int(f.hossz) * 2
+    return int(f.hossz)
+
+fn ertek(m: Minta) -> f32
+    if m.ok
+        return m.x + f32(m.n)
+    return f32(0.0)
+
+fn fejek() -> [Fej]
+    xs: [Fej] = []
+    for i in 0..3000
+        xs.push(Fej(forras: u32(i), port: u16(i % 40), hossz: u16(i % 1500)))
+    return xs
+
+test "map packed record listán, nevesített függvénnyel"
+    p := await gpu.map(fejek(), suly)
+    assert len(p) == 3000
+    assert p[22] == 44
+    assert p[23] == 23
+    assert p[2999] == 1499
+
+test "fix szélességű eredmény, körbeforduló összeadás"
+    s := await gpu.map(fejek(), f => f.forras +% u32(4294967000))
+    assert s[0] == u32(4294967000)
+    assert s[2999] == u32(2703)
+
+test "rekord f32, bool és i8 mezőkkel"
+    ms: [Minta] = []
+    for i in 0..2000
+        ms.push(Minta(x: f32(1.5), ok: i % 2 == 0, n: i8(-3)))
+    t := await gpu.map(ms, ertek)
+    assert t[0] == f32(-1.5)
+    assert t[1] == f32(0.0)
+
+test "zip rekordlistával és számlistával"
+    fs := fejek()
+    p := await gpu.map(fs, suly)
+    q := await gpu.zip(fs, p, (f, v) => v - int(f.hossz))
+    assert q[22] == 22
+    assert q[23] == 0
+
+test "reduce fix szélességű számokon"
+    xs: [u16] = []
+    for i in 0..2000
+        xs.push(u16(i % 30))
+    s := await gpu.reduce(xs, u16(0), (a, b) => a + b)
+    assert int(s) == 28900

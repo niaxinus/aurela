@@ -1,0 +1,65 @@
+module kulcs
+use bit
+use sha256
+use seged
+
+# Kulcsszármaztatás, kulcsfolyam és HMAC-SHA256 – közös alap a JPEG-szerű réteghez és
+# az AES-réteghez.
+
+const KDF_KOROK = 2000
+
+# Jelszó + só → 32 bájt (ismételt SHA-256, hogy a jelszópróbálgatás lassú legyen).
+pub fn szarmaztat(jelszo: [int], so: [int]) -> [int]
+    k := sha256.osszeg(seged.osszefuz(so, jelszo))
+    for i in 0..KDF_KOROK
+        k = sha256.osszeg(seged.osszefuz(k, so))
+    return k
+
+# A fő kulcsból egy-egy feladatra külön 32 bájtos alkulcs (jel: a feladat száma).
+pub fn alkulcs(k: [int], jel: int) -> [int]
+    m := k
+    m.push(0x4A)
+    m.push(jel)
+    return sha256.osszeg(m)
+
+# n bájt kulcsfolyam: SHA-256(előtag ‖ számláló) blokkok egymás után.
+pub fn folyam(elotag: [int], n: int) -> [int]
+    ki: [int] = []
+    sz := 0
+    while len(ki) < n
+        for x in sha256.osszeg(seged.hozzafuz_szam(elotag, sz, 4))
+            if len(ki) < n
+                ki.push(x)
+        sz = sz + 1
+    return ki
+
+# A 0..n-1 számok kulcsból kevert sorrendje (Fisher–Yates, 3 bájt kulcsfolyam lépésenként).
+pub fn permutacio(elotag: [int], n: int) -> [int]
+    p: [int] = []
+    for i in 0..n
+        p.push(i)
+    if n < 2
+        return p
+    kf := folyam(elotag, 3 * n)
+    i := n - 1
+    while i > 0
+        j := seged.szam(kf, 3 * i, 3) % (i + 1)
+        cs := p[i]
+        p[i] = p[j]
+        p[j] = cs
+        i = i - 1
+    return p
+
+# HMAC-SHA256 (RFC 2104).
+pub fn hmac(k0: [int], uzenet: [int]) -> [int]
+    k := k0
+    if len(k) > 64
+        k = sha256.osszeg(k)
+    while len(k) < 64
+        k.push(0)
+    belso: [int] = []
+    kulso: [int] = []
+    for x in k
+        belso.push(bit.kizaro(x, 0x36))
+        kulso.push(bit.kizaro(x, 0x5C))
+    return sha256.osszeg(seged.osszefuz(kulso, sha256.osszeg(seged.osszefuz(belso, uzenet))))

@@ -1,0 +1,7 @@
+# hiba: 4:1: a @bpf("sched_ext/enqueue") függvény egyetlen paramétere bpf.Utemezo típusú (pl. fn f(k: bpf.Utemezo) -> int)
+use bpf
+@bpf("sched_ext/enqueue")
+fn f(k: bpf.Lsm) -> int
+    return 0
+fn main()
+    x := 1

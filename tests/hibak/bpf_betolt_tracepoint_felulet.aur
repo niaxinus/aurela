@@ -1,0 +1,7 @@
+# hiba: 7:20: a tracepoint-programnak nincs felülete: bpf.betolt(program)
+use bpf
+@bpf("tracepoint/syscalls/sys_enter_getpid")
+fn figyel(tp: bpf.Tracepoint) -> int
+    return 0
+fn main()
+    p := bpf.betolt(figyel, "eth0")

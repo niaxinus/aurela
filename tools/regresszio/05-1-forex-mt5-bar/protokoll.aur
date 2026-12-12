@@ -1,0 +1,109 @@
+module protokoll
+
+# Soronkénti szöveges protokoll az EA-val (AurelaHid.dll-en át). Számok '.' tizedesjellel.
+#
+# EA → robot:
+#   HELLO <szimbolum> <idosik> <digits> <point> <minlot> <lotstep> <maxlot>
+#   BAR <ido> <open> <high> <low> <close> <tick_volume> <spread_pont>   (egy lezárt bar)
+#   KESZ                       (az előzmények vége; ezután élő barok jönnek)
+#   DONTS <bar_ido> <bid> <ask>    (új bar nyílt: döntés kell)
+#   POS <ticket> <irany: 1 / -1 / 0> <lot> <nyito_ar> <profit>
+#   DEAL <pozicio> <eredmeny>
+#   PING
+# robot → EA:
+#   BUY <lot> <sl_pont> <tp_pont> <bar_ido>     SELL ...    CLOSE <ticket>
+#   PONG     LOG <szöveg>
+
+pub record Hello
+    szimbolum: string
+    idosik: string
+    pont: float
+    minlot: float
+    lotstep: float
+    maxlot: float
+
+pub record Bar
+    ido: int
+    o: float
+    h: float
+    l: float
+    c: float
+    v: float
+    spread: float
+
+pub record Donts
+    ido: int
+    bid: float
+    ask: float
+
+pub record Pozicio
+    ticket: int
+    irany: int
+
+pub record Deal
+    ticket: int
+    eredmeny: float
+
+pub fn parancs(sor: string) -> string
+    m := sor.darabol("")
+    if len(m) == 0
+        return ""
+    return m[0]
+
+fn mezok(sor: string, db: int) -> [string]!
+    m := sor.darabol("")
+    if len(m) != db
+        return hiba("hibás sor (" + string(db - 1) + " mező kell): " + sor)
+    return m
+
+pub fn hello(sor: string) -> Hello!
+    m := try mezok(sor, 8)
+    p := try m[4].tort()
+    mn := try m[5].tort()
+    st := try m[6].tort()
+    mx := try m[7].tort()
+    if p <= 0.0
+        return hiba("érvénytelen point: " + m[4])
+    return Hello(szimbolum: m[1], idosik: m[2], pont: p, minlot: mn, lotstep: st, maxlot: mx)
+
+pub fn bar(sor: string) -> Bar!
+    m := try mezok(sor, 8)
+    t := try m[1].egesz()
+    o := try m[2].tort()
+    h := try m[3].tort()
+    l := try m[4].tort()
+    c := try m[5].tort()
+    v := try m[6].tort()
+    s := try m[7].tort()
+    return Bar(ido: t, o: o, h: h, l: l, c: c, v: v, spread: s)
+
+pub fn donts(sor: string) -> Donts!
+    m := try mezok(sor, 4)
+    t := try m[1].egesz()
+    b := try m[2].tort()
+    a := try m[3].tort()
+    return Donts(ido: t, bid: b, ask: a)
+
+pub fn pozicio(sor: string) -> Pozicio!
+    m := try mezok(sor, 6)
+    t := try m[1].egesz()
+    i := try m[2].egesz()
+    return Pozicio(ticket: t, irany: i)
+
+pub fn deal(sor: string) -> Deal!
+    m := try mezok(sor, 3)
+    t := try m[1].egesz()
+    e := try m[2].tort()
+    return Deal(ticket: t, eredmeny: e)
+
+pub fn nyitas(irany: int, lot: float, sl: int, tp: int, bar_ido: int) -> string
+    p := "SELL"
+    if irany > 0
+        p = "BUY"
+    return p + " " + string(lot) + " " + string(sl) + " " + string(tp) + " " + string(bar_ido)
+
+pub fn zaras(ticket: int) -> string
+    return "CLOSE " + string(ticket)
+
+pub fn naplo(s: string) -> string
+    return "LOG " + s.csere("\n", " ")

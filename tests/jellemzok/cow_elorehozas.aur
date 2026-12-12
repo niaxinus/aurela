@@ -1,0 +1,82 @@
+# COW-egyediség előrehozása (3.6): a ciklus előtt / a függvény elején egyszer egyedivé tett objektum.
+# A megosztott példányokon az írás továbbra sem látszhat.
+
+record P
+    x: int
+    y: int
+
+fn eltol(p: P, d: int) -> P
+    p.x = p.x + d
+    p.y = p.y + d
+    return p
+
+fn eltol_es_megjegyez(p: P, d: int, tar: [P]) -> [P]
+    p.x = p.x + d
+    tar.push(p)
+    p.y = 99
+    return tar
+
+test "a ciklus előtt megosztott lista nem változik"
+    xs := [1, 2, 3, 4]
+    masolat := xs
+    for i in 0..len(xs)
+        xs[i] = xs[i] * 10
+    assert xs == [10, 20, 30, 40]
+    assert masolat == [1, 2, 3, 4]
+
+test "for x in xs közben írt lista: a bejárás a régi elemeket látja"
+    xs := [1, 2, 3]
+    osszeg := 0
+    for x in xs
+        osszeg = osszeg + x
+        xs[0] = xs[0] + 100
+    assert osszeg == 6
+    assert xs[0] == 301
+
+test "a hívónál megosztott rekordparaméter nem változik"
+    a := P(x: 1, y: 2)
+    b := eltol(a, 5)
+    assert a.x == 1 and a.y == 2
+    assert b.x == 6 and b.y == 7
+
+test "továbbadott paraméter: nincs előrehozás, a megosztás látszik"
+    t: [P] = []
+    a := P(x: 1, y: 1)
+    t = eltol_es_megjegyez(a, 1, t)
+    assert t[0].x == 2 and t[0].y == 1
+    assert a.x == 1
+
+test "ciklusban push és írás ugyanarra a listára"
+    xs: [int] = []
+    for i in 0..10
+        xs.push(i)
+        xs[i] = xs[i] * 2
+    assert xs == [0, 2, 4, 6, 8, 10, 12, 14, 16, 18]
+
+test "ciklusban lambdába kapott lista: nincs előrehozás"
+    xs := [1, 2, 3]
+    ys: [[int]] = []
+    for i in 0..3
+        f := (k: int) => xs[k] + 1
+        ys.push([f(i)])
+        xs[i] = 0
+    assert ys == [[2], [3], [4]]
+    assert xs == [0, 0, 0]
+
+test "ciklusban felülírt lista: nincs előrehozás"
+    xs := [1, 2]
+    regi := xs
+    for i in 0..2
+        xs = regi
+        xs[i] = 9
+    assert regi == [1, 2]
+    assert xs == [1, 9]
+
+test "rekordlista áthelyezéssel, megosztott másolattal"
+    ps := [P(x: 0, y: 0), P(x: 1, y: 1)]
+    elotte := ps
+    for lepes in 0..3
+        for i in 0..len(ps)
+            ps[i] = eltol(ps[i], 1)
+    assert ps[0].x == 3 and ps[1].y == 4
+    assert elotte[0].x == 0 and elotte[1].y == 1

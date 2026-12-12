@@ -1,0 +1,20 @@
+# Az init blokk: a modul kezdőértékei futásidőben (await és try is lehet benne); a modulok
+# betöltési (függőségi) sorrendjében, a main – itt a tesztfuttató – előtt fut le.
+use seged.beallitas
+
+szamlalo := 0
+
+init
+    szamlalo = len(beallitas.negyzetek_())
+
+test "a modulváltozó az init blokkban kapott értéket"
+    assert beallitas.negyzetek_() == [0, 1, 4, 9, 16]
+
+test "await az init blokkban"
+    assert beallitas.allapot().kezdodik("kész")
+
+test "a függőség init blokkja előbb fut"
+    assert beallitas.allapot() == "kész elso:true"
+
+test "a belépő modul init blokkja a függőségei után fut"
+    assert szamlalo == 5

@@ -1,0 +1,36 @@
+# Bitfordító „titkosító”: a bemeneti fájl minden bitjét az ellenkezőjére cseréli.
+#
+#   bitfordito <bemenet> <kimenet>
+#
+# Egy bájt bitjeinek megfordítása: bit.nem(b) az alsó 8 bitre maszkolva (pl. 00001111 -> 11110000).
+# A művelet önmaga inverze: a titkosított fájlt még egyszer átfuttatva visszakapjuk az eredetit.
+# Nagy fájlnál a fordítás a GPU-n fut (gpu.map), GPU nélkül a CPU-szálakon.
+module main
+use io (print)
+use fajl
+use gpu
+use bit
+
+fn hasznalat()
+    print("Használat: bitfordito <bemenet> <kimenet>")
+    print("A bemeneti fájl minden bitjét megfordítja; kétszer alkalmazva visszaadja az eredetit.")
+
+async fn fordit(bemenet: string, kimenet: string) -> int!
+    bajtok := try await fajl.olvas_bajtok(bemenet)
+    forditott := await gpu.map(bajtok, b => bit.es(bit.nem(b), 0xFF))
+    try await fajl.ir_bajtok(kimenet, forditott)
+    return len(forditott)
+
+fn main()
+    args := io.argumentumok()
+    if len(args) != 2
+        hasznalat()
+        io.kilep(2)
+    if args[0] == args[1]
+        print("hiba: a bemenet és a kimenet nem lehet ugyanaz a fájl")
+        io.kilep(1)
+    n := await fordit(args[0], args[1]) else e =>
+        print("hiba: " + e)
+        io.kilep(1)
+        0
+    print(string(n) + " bájt megfordítva: " + args[0] + " -> " + args[1])

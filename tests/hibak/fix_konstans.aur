@@ -1,0 +1,4 @@
+# hiba: 2:19: a konstans értéke: túlcsordulás: 300 nem fér el a(z) u8 típusban
+const X: u8 = 200 + 100
+fn main()
+    return

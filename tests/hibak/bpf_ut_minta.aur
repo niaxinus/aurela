@@ -1,0 +1,10 @@
+# hiba: 6:30: az útvonal mintája szövegliterál legyen (a BPF-kód fordításkor ismert bájtokkal hasonlít)
+use bpf
+@bpf("lsm/file_open")
+fn figyel(k: bpf.Lsm) -> int
+    minta := "/shadow"
+    if k.utvonal(0).vegzodik(minta)
+        return 0
+    return 0
+fn main()
+    x := 1

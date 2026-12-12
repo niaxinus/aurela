@@ -1,0 +1,6 @@
+# hiba: 4:10: a packed record mezője fix szélességű egész lehet (u8, u16, u32, u64, i8, i16, i32), nem 'string'
+packed record Fej
+    hossz: u16
+    nev: string
+fn main()
+    x := 1

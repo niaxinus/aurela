@@ -1,0 +1,70 @@
+# Párhuzamos listaműveletek (3.6): par_map, par_filter, par_reduce – az eredmény azonos a soros
+# változatéval; a nagy listák (PAR_MIN = 4096 elem fölött) több szálon futnak.
+use math
+
+record Pont
+    x: int
+    nev: string
+
+fn fib(n: int) -> int
+    if n < 2
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+fn prim(n: int) -> bool
+    if n < 2
+        return false
+    d := 2
+    while d * d <= n
+        if n % d == 0
+            return false
+        d = d + 1
+    return true
+
+fn szamok(n: int) -> [int]
+    xs: [int] = []
+    for i in 0..n
+        xs.push(i)
+    return xs
+
+test "par_map azonos a map-pel (kicsi és nagy lista)"
+    k := 3
+    for n in [0, 1, 10, 5000, 100000]
+        xs := szamok(n)
+        assert xs.par_map(x => x * k + 1) == xs.map(x => x * k + 1)
+
+test "par_filter megőrzi a sorrendet"
+    xs := szamok(50000)
+    assert xs.par_filter(prim) == xs.filter(prim)
+    assert len(xs.par_filter(x => x % 7 == 0)) == 7143
+
+test "par_reduce asszociatív függvénnyel"
+    xs := szamok(100000)
+    assert xs.par_reduce(0, (a, b) => a + b) == 4999950000
+    assert xs.par_reduce(5, (a, b) => a + b) == 4999950005
+    assert xs.par_reduce(0, (a, b) => math.max(a, b)) == 99999
+    ures: [int] = []
+    assert ures.par_reduce(42, (a, b) => a + b) == 42
+
+test "hivatkozásos elemek: szöveg, rekord (a hivatkozásszám helyes marad)"
+    xs := szamok(20000)
+    sz := xs.par_map(x => "e" + string(x))
+    assert sz[12345] == "e12345"
+    assert sz.par_filter(s => s.tartalmaz("99")) == sz.filter(s => s.tartalmaz("99"))
+    ps := xs.par_map(x => Pont(x: x, nev: string(x)))
+    assert ps[7].nev == "7"
+    assert len(ps.par_filter(p => p.x % 2 == 0)) == 10000
+    assert sz.par_reduce("", (a, b) => a + b) == sz.reduce("", (a, b) => a + b)
+
+test "rekurzió és nevesített függvény a párhuzamos törzsben"
+    assert [20, 21, 22, 23].par_map(fib) == [6765, 10946, 17711, 28657]
+
+test "float és bool eredmény, láncolva"
+    xs := szamok(10000)
+    assert xs.par_map(x => float(x) / 2.0)[9999] == 4999.5
+    assert len(xs.par_map(x => x % 3 == 0).par_filter(v => v)) == 3334
+
+test "beágyazott par_map"
+    xs := szamok(100)
+    m := xs.par_map(i => szamok(100).par_map(j => i * j).par_reduce(0, (a, b) => a + b))
+    assert m[3] == 3 * 4950

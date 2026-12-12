@@ -1,0 +1,4 @@
+# hiba: 4:9: típushiba: 'int' várt, de 'string' van
+fn main()
+    x := 1
+    x = "a"

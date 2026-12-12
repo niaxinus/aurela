@@ -1,0 +1,22 @@
+# Segédmodul az init blokk tesztjéhez: a kezdőértékek futásidőben állnak elő.
+module beallitas
+use ido
+use seged.elso
+
+negyzetek: [int] = []
+otthon := ""
+sorrend := ""
+
+init
+    for i in 0..5
+        negyzetek.push(i * i)
+    await ido.var(1)
+    otthon = "kész"
+    # a függősége (seged.elso) init blokkja már lefutott
+    sorrend = "elso:" + string(elso.kesz_())
+
+pub fn negyzetek_() -> [int]
+    return negyzetek
+
+pub fn allapot() -> string
+    return otthon + " " + sorrend

@@ -1,0 +1,16 @@
+# futás: futásidejű hiba (6. sor): osztás nullával
+use gpu
+use io
+
+fn hanyados(x: int) -> int
+    return 1000 / (x - 1500)
+
+fn f(x: int) -> int
+    return hanyados(x) + 1
+
+fn main()
+    xs: [int] = []
+    for i in 0..2000
+        xs.push(i)
+    r := await gpu.map(xs, f)
+    io.print(r[0])

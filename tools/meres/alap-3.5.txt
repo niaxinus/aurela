@@ -1,0 +1,10 @@
+# aurela mer – fordító: aurela 3.5.1; ismétlés: 5 (a legjobb idő, ms)
+feladatok	153.990
+indulas	0.422
+lambda	60.607
+osztas	171.295
+rekord	34.873
+rekurzio	73.435
+szita	122.841
+szotar	215.201
+szoveg	104.485

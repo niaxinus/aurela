@@ -1,0 +1,37 @@
+module protokoll
+use io (print)
+
+# A héj és az agy közötti soros protokoll: egy üzenet = egy sor,
+# a mezőket TAB választja el. A mezőkön belüli \ TAB és újsor
+# escape-elve utazik: \\  \t  \n
+
+pub fn kodol(s: string) -> string
+    return s.csere("\\", "\\\\").csere("\t", "\\t").csere("\n", "\\n")
+
+pub fn dekodol(s: string) -> string
+    if not s.tartalmaz("\\")
+        return s
+    ki: [string] = []
+    escape := false
+    for ch in s
+        if escape
+            if ch == "t"
+                ki.push("\t")
+            elif ch == "n"
+                ki.push("\n")
+            else
+                ki.push(ch)
+            escape = false
+        elif ch == "\\"
+            escape = true
+        else
+            ki.push(ch)
+    return ki.osszefuz("")
+
+# Egy beérkező sor mezőkre bontása (dekódolva).
+pub fn bont(sor: string) -> [string]
+    return sor.darabol("\t").map(m => dekodol(m))
+
+# Parancs küldése a héjnak.
+pub fn kuld(mezok: [string])
+    print(mezok.map(m => kodol(m)).osszefuz("\t"))

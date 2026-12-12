@@ -1,0 +1,57 @@
+# Hibakezelés: T!, try, else.
+
+fn port(s: string) -> int!
+    n := try s.levag().egesz()
+    if n < 1 or n > 65535
+        return hiba("érvénytelen port: " + string(n))
+    return n
+
+fn ellenoriz(x: int) -> !
+    if x < 0
+        return hiba("negatív")
+
+fn lanc(s: string) -> int!
+    p := try port(s)
+    try ellenoriz(p - 100)
+    return p * 2
+
+test "sikeres érték"
+    p := port(" 8080 ") else e => 0
+    assert p == 8080
+
+test "else tartalékértékkel és üzenettel"
+    uzenet := ""
+    p := port("70000") else e =>
+        uzenet = e
+        -1
+    assert p == -1
+    assert uzenet == "érvénytelen port: 70000"
+
+test "try továbbadja a hibát"
+    jo := lanc("200") else => -1
+    assert jo == 400
+    uzenet := ""
+    lanc("50") else e =>
+        uzenet = e
+    assert uzenet == "negatív"
+
+test "csak hibát adó függvény"
+    jo := true
+    ellenoriz(5) else e =>
+        jo = false
+    assert jo
+    ellenoriz(-5) else e =>
+        jo = false
+    assert not jo
+
+test "kiírás szövegként"
+    assert string(port("80")) == "ok(80)"
+    assert string(port("0")) == "hiba(\"érvénytelen port: 0\")"
+
+test "else ágból kilépés a ciklusból"
+    osszeg := 0
+    for s in ["1", "2", "x", "4"]
+        n := s.egesz() else =>
+            break
+        osszeg = osszeg + n
+    assert osszeg == 3

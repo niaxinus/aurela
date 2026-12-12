@@ -1,0 +1,6 @@
+# hiba: 6:11: hiányzó mező(k): y
+record P
+    x: int
+    y: int
+fn main()
+    p := P(x: 1)

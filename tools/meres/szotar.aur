@@ -1,0 +1,19 @@
+# Szótár: beszúrás, keresés, törlés egész és szöveges kulccsal.
+use io (print)
+
+fn main()
+    m: {int: int} = {}
+    for i in 0..1500000
+        m[i * 7 % 1000003] = i
+    osszeg := 0
+    for i in 0..1500000
+        osszeg = osszeg + m.kap(i, 0)
+    for i in 0..500000
+        m.torol(i * 7 % 1000003)
+    print(osszeg)
+    print(len(m))
+    nevek: {string: int} = {}
+    for i in 0..300000
+        k := "kulcs" + string(i % 50000)
+        nevek[k] = nevek.kap(k, 0) + 1
+    print(len(nevek))

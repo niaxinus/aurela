@@ -1,0 +1,24 @@
+# Többmodulos példa: futtatás: aurela run examples/modulok/main.aur
+module main
+use io (print)
+use matek (gyok, PI)
+use szamlalo
+use geo.vektor as v
+
+fn main()
+    print("--- matek ---")
+    print(gyok(2.0))
+    print(matek.negyzet(1.5))
+    print(PI)
+
+    print("--- szamlalo (privát modulállapot) ---")
+    szamlalo.novel()
+    szamlalo.novel()
+    print(szamlalo.novel())
+    szamlalo.nullaz()
+    print(szamlalo.novel())
+    print(szamlalo.MAX)
+
+    print("--- geo.vektor ---")
+    print(v.hossz(3.0, 4.0))
+    print(v.kor_terulet(1.0))

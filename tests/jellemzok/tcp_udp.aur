@@ -1,0 +1,48 @@
+# A halo modul: TCP és UDP a loopbacken, névfeloldás (/etc/hosts nélkül is: localhost).
+use halo
+
+test "névfeloldás"
+    c := try halo.feloldas("localhost")
+    assert c == "127.0.0.1"
+    d := try halo.feloldas("10.1.2.3")
+    assert d == "10.1.2.3"
+    uz := ""
+    halo.feloldas("nincs-ilyen-nev.invalid") else e =>
+        uz = e
+    assert uz.tartalmaz("nem oldható fel")
+
+test "TCP-kapcsolat oda-vissza"
+    f := try halo.tcp_figyel("127.0.0.1", 47811)
+    k := try halo.tcp_kapcsolodik("localhost", 47811)
+    v := try halo.elfogad(f)
+    try halo.kuld(k, bajtok("kérdés"))
+    b := try halo.fogad(v, 100)
+    assert b == bajtok("kérdés")
+    try halo.kuld(v, bajtok("válasz"))
+    c := try halo.fogad(k, 100)
+    assert c == bajtok("válasz")
+    halo.bezar(k)
+    vege := try halo.fogad(v, 100)
+    assert len(vege) == 0
+    halo.bezar(v)
+    halo.bezar(f)
+
+test "UDP és a feladó"
+    u := try halo.udp_nyit("127.0.0.1", 47812)
+    try halo.udp_kuld(u, "127.0.0.1", 47812, bajtok([1, 2, 3]))
+    b := try halo.udp_fogad(u, 100)
+    assert b == bajtok([1, 2, 3])
+    assert halo.felado(u) == "127.0.0.1:47812"
+    try halo.idokorlat(u, 50)
+    uz := ""
+    halo.udp_fogad(u, 100) else e =>
+        uz = e
+    assert uz.tartalmaz("időtúllépés")
+    halo.bezar(u)
+
+test "elutasított kapcsolat"
+    uz := ""
+    halo.tcp_kapcsolodik("127.0.0.1", 1) else e =>
+        uz = e
+    assert uz.tartalmaz("elutasították")
+    assert halo.feluletek().tartalmaz("lo")

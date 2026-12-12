@@ -1,0 +1,3 @@
+# hiba: 3:17: a bájtsor szövegből, [u8] / [int] listából vagy hosszból (int) készülhet, nem 'float'-ből
+fn main()
+    b := bajtok(1.5)

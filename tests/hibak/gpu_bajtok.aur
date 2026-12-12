@@ -1,0 +1,8 @@
+# hiba: 8:26: ez a függvény nem futtatható GPU-n: bájtsor (heapfoglalás) (5. sor)
+use gpu
+
+fn f(x: int) -> int
+    b := bajtok(4)
+    return x
+fn main()
+    a := gpu.map([1, 2], f)

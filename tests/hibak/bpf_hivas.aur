@@ -1,0 +1,8 @@
+# hiba: 7:10: a(z) 'szur' BPF-program: értékként csak a bpf.betolt(szur, …) kaphatja meg
+use bpf
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    return bpf.ATENGED
+fn main()
+    x := szur
+    y := 1

@@ -1,0 +1,9 @@
+# hiba: 6:13: a(z) 'szur' BPF-programban nem használható: kiírás (print)
+use bpf
+use io
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    io.print(1)
+    return bpf.ATENGED
+fn main()
+    x := 1

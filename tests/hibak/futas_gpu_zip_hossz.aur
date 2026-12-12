@@ -1,0 +1,6 @@
+# futás: futásidejű hiba (5. sor): gpu.zip: a két lista hossza különbözik (2 és 3)
+use gpu
+use io
+fn main()
+    a := await gpu.zip([1, 2], [1, 2, 3], (x, y) => x + y)
+    io.print(a)

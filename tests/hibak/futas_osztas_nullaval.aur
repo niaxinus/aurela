@@ -1,0 +1,5 @@
+# futás: futásidejű hiba (5. sor): osztás nullával
+use io
+fn main()
+    n := len(io.argumentumok())
+    io.print(10 / n)

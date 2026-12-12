@@ -1,0 +1,10 @@
+# hiba: 10:26: ez a függvény nem futtatható GPU-n: felsorolt típus (heapfoglalás) (7. sor)
+use gpu
+enum Szin
+    Piros
+    Kek
+fn f(x: int) -> int
+    e := Szin.Piros
+    return x
+fn main()
+    a := gpu.map([1, 2], f)

@@ -1,0 +1,15 @@
+module main
+use io
+
+fn main()
+    i := 1
+    while i <= 15
+        if i % 15 == 0
+            io.print("FizzBuzz")
+        elif i % 3 == 0
+            io.print("Fizz")
+        elif i % 5 == 0
+            io.print("Buzz")
+        else
+            io.print(i)
+        i = i + 1

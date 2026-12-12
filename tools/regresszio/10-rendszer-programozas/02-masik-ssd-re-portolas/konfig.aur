@@ -1,0 +1,100 @@
+module konfig
+use fajl
+use futtato
+use naplo
+use seged (sorok)
+use lemez (Forras, particio_ut)
+use masolas (UJ, UJ_BOOT)
+
+# Az új lemez konfigurációinak igazítása: a régi UUID-k cseréje az újakra
+# (fstab, /etc/default/limine, limine.conf ...), UEFI-bejegyzés és tartalék betöltő.
+
+pub const CIMKE = "Limine (512GB SSD)"
+
+record Csere
+    mit: string
+    regi: string
+    uj: string
+
+async fn azonosito(oszlop: string, eszkoz: string) -> string!
+    if not futtato.eles_mod()
+        return "<új-" + oszlop + ":" + eszkoz + ">"
+    v := try await futtato.kerdez("blkid", ["-s", oszlop, "-o", "value", eszkoz])
+    if v.levag() == ""
+        return hiba(eszkoz + ": nem olvasható a(z) " + oszlop)
+    return v.levag()
+
+# Fájlok a könyvtárban, amelyek tartalmazzák a szöveget (kis-/nagybetűtől függetlenül, bináris nélkül).
+async fn talalatok(konyvtar: string, minta: string) -> [string]
+    ki := await futtato.kerdez_csendes("grep", ["-rliIF", minta, konyvtar])
+    return sorok(ki)
+
+pub async fn uuid_csere(f: Forras, cel_ut: string) -> !
+    uj_btrfs := particio_ut(cel_ut, 2)
+    uj_esp := particio_ut(cel_ut, 1)
+    b_uuid := try await azonosito("UUID", uj_btrfs)
+    b_part := try await azonosito("PARTUUID", uj_btrfs)
+    e_uuid := try await azonosito("UUID", uj_esp)
+    e_part := try await azonosito("PARTUUID", uj_esp)
+    jeloltek := [
+        Csere(mit: "btrfs UUID", regi: f.btrfs_uuid, uj: b_uuid),
+        Csere(mit: "btrfs PARTUUID", regi: f.btrfs_partuuid, uj: b_part),
+        Csere(mit: "EFI UUID", regi: f.esp_uuid, uj: e_uuid),
+        Csere(mit: "EFI PARTUUID", regi: f.esp_partuuid, uj: e_part)]
+    cserek := jeloltek.filter(c => c.regi != "")
+    for c in cserek
+        await naplo.info(c.mit + ": " + c.regi + " → " + c.uj)
+
+    uj_etc := UJ + "/" + f.gyoker_alkotet + "/etc"
+    # [célkönyvtár, élő megfelelő] – próba módban az élő rendszeren keressük a fájlokat
+    helyek := [[uj_etc, "/etc"], [UJ_BOOT, "/boot"]]
+    for h in helyek
+        for c in cserek
+            fajlok: [string] = []
+            if futtato.eles_mod()
+                fajlok = await talalatok(h[0], c.regi)
+            else
+                for fl in await talalatok(h[1], c.regi)
+                    fajlok.push(h[0] + fl.szelet(len(h[1]), len(fl)))
+            for fl in fajlok
+                try await futtato.fut("sed", ["-i", "s/" + c.regi + "/" + c.uj + "/gI", fl])
+    if not futtato.eles_mod()
+        naplo.ki("  (a /boot fájljai csak rootként láthatók; éles futáskor ott is cserél)")
+        return
+
+    # ellenőrzés: a régi azonosítóknak nem maradhat nyoma, és az fstab-ban az új UUID kell legyen
+    for h in helyek
+        for c in cserek
+            for fl in await talalatok(h[0], c.regi)
+                await naplo.figyel("még a régi " + c.mit + " szerepel: " + fl)
+    fstab := try await fajl.olvas(uj_etc + "/fstab")
+    if not fstab.kisbetus().tartalmaz(cserek[0].uj.kisbetus())
+        return hiba("az új fstab nem tartalmazza az új gyökér UUID-t – nem indulna el")
+    await naplo.jo("fstab és limine-konfiguráció átírva az új UUID-kra")
+
+# A Limine EFI-programjának útvonala az új EFI partíción (\EFI\limine\limine_x64.efi alakban).
+async fn betolto() -> string!
+    alap := UJ_BOOT + "/EFI/limine/limine_x64.efi"
+    if not futtato.eles_mod() or fajl.letezik(alap)
+        return alap
+    ki := await futtato.kerdez_csendes("find", [UJ_BOOT, "-iname", "limine*x64*.efi"])
+    t := sorok(ki)
+    if len(t) == 0
+        return hiba("nincs Limine EFI-program az új EFI partíción")
+    return t[0]
+
+pub async fn uefi(cel_ut: string) -> !
+    efi := try await betolto()
+    efi_ut := efi.szelet(len(UJ_BOOT), len(efi)).csere("/", "\\")
+    meglevo := await futtato.kerdez_csendes("efibootmgr", [])
+    if meglevo.tartalmaz(CIMKE)
+        await naplo.info("a(z) „" + CIMKE + "” UEFI-bejegyzés már létezik")
+    else
+        try await futtato.fut("efibootmgr", ["-c", "-d", cel_ut, "-p", "1", "-L", CIMKE, "-l", efi_ut])
+    # tartalék: ha a bejegyzés elveszne, a firmware az \EFI\BOOT\BOOTX64.EFI-t keresi a lemezen
+    tartalek := UJ_BOOT + "/EFI/BOOT/BOOTX64.EFI"
+    if futtato.eles_mod() and fajl.letezik(tartalek)
+        await naplo.info("tartalék betöltő már van: \\EFI\\BOOT\\BOOTX64.EFI")
+    else
+        try await futtato.fut("mkdir", ["-p", UJ_BOOT + "/EFI/BOOT"])
+        try await futtato.fut("cp", [efi, tartalek])

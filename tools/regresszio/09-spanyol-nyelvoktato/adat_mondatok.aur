@@ -1,0 +1,88 @@
+module adat_mondatok
+
+# Vizsgahelyzetekhez illő mondatok (a szavak példamondatain felül).
+# Egy sor: spanyol|magyar|téma
+
+pub const MONDATOK: [string] = [
+    # Bemutatkozás
+    "Permítame que me presente.|Engedje meg, hogy bemutatkozzam.|bemutatkozás",
+    "Tengo treinta años y trabajo como profesora.|Harmincéves vagyok, tanárnőként dolgozom.|bemutatkozás",
+    "Estudio español porque quiero trabajar en España.|Azért tanulok spanyolul, mert Spanyolországban szeretnék dolgozni.|bemutatkozás",
+    "¿De dónde eres? – Soy de Hungría, de Győr.|Honnan jössz? – Magyarországról, Győrből.|bemutatkozás",
+    "Hablo inglés y un poco de alemán.|Beszélek angolul és egy kicsit németül.|bemutatkozás",
+    "¿Puede hablar más despacio, por favor?|Tudna lassabban beszélni, kérem?|bemutatkozás",
+    "No he entendido la última palabra.|Nem értettem az utolsó szót.|bemutatkozás",
+    "¿Cómo se dice esto en español?|Hogy mondják ezt spanyolul?|bemutatkozás",
+    "¿Qué significa esta palabra?|Mit jelent ez a szó?|bemutatkozás",
+    # Család
+    "Mi familia está formada por cuatro personas.|A családom négy főből áll.|család",
+    "Mi hermano es dos años mayor que yo.|A bátyám két évvel idősebb nálam.|család",
+    "Nuestros hijos van al mismo colegio.|A gyerekeink ugyanabba az iskolába járnak.|család",
+    "Los domingos toda la familia come junta.|Vasárnaponként az egész család együtt ebédel.|család",
+    "Mi madre tiene el pelo corto y los ojos marrones.|Az anyámnak rövid haja és barna szeme van.|család",
+    # Lakás
+    "Vivo en un piso de tres habitaciones en el centro.|Egy háromszobás lakásban lakom a belvárosban.|lakás",
+    "Mi habitación favorita es el salón, porque tiene mucha luz.|A kedvenc szobám a nappali, mert nagyon világos.|lakás",
+    "Busco un piso con terraza cerca de la universidad.|Teraszos lakást keresek az egyetem közelében.|lakás",
+    "¿Cuánto es el alquiler al mes?|Mennyi a havi bérleti díj?|lakás",
+    # Napirend
+    "Normalmente me levanto a las siete y desayuno en casa.|Általában hétkor kelek és otthon reggelizem.|napirend",
+    "Después del trabajo voy al gimnasio o paseo con el perro.|Munka után edzőterembe megyek vagy sétáltatom a kutyát.|napirend",
+    "Por la noche ceno con mi familia y vemos un poco la tele.|Este a családommal vacsorázom, és tévézünk egy kicsit.|napirend",
+    "Los fines de semana me levanto más tarde.|Hétvégén később kelek.|napirend",
+    # Étterem
+    "¿Tienen una mesa para dos personas?|Van egy asztaluk két fő részére?|étterem",
+    "¿Qué nos recomienda?|Mit ajánl nekünk?|étterem",
+    "De primero quiero la sopa y de segundo el pescado.|Első fogásnak a levest kérem, másodiknak a halat.|étterem",
+    "Para beber, una botella de agua sin gas.|Innivalónak egy üveg szénsavmentes vizet.|étterem",
+    "La comida estaba buenísima, gracias.|Nagyon finom volt az étel, köszönöm.|étterem",
+    "¿Nos trae la cuenta, por favor? ¿Se puede pagar con tarjeta?|Hozná a számlát? Lehet kártyával fizetni?|étterem",
+    "Soy alérgico a los frutos secos.|Allergiás vagyok a diófélékre.|étterem",
+    # Bolt
+    "¿Cuánto cuestan estos zapatos?|Mennyibe kerül ez a cipő?|vásárlás",
+    "¿Tiene esta camisa en otra talla?|Van ez az ing más méretben?|vásárlás",
+    "Me queda pequeño, ¿tiene una talla más grande?|Kicsi rám, van egy számmal nagyobb?|vásárlás",
+    "Solo estoy mirando, gracias.|Csak nézelődöm, köszönöm.|vásárlás",
+    "Me lo llevo.|Megveszem.|vásárlás",
+    "Quería medio kilo de queso y una barra de pan.|Fél kiló sajtot és egy bagettet szeretnék.|vásárlás",
+    "¿Algo más? – No, nada más, gracias.|Még valamit? – Nem, mást nem, köszönöm.|vásárlás",
+    # Orvos
+    "Me duele la cabeza y tengo fiebre desde ayer.|Tegnap óta fáj a fejem és lázas vagyok.|egészség",
+    "¿Desde cuándo tiene estos síntomas?|Mióta vannak ezek a tünetei?|egészség",
+    "Tiene que quedarse en la cama tres días.|Három napig ágyban kell maradnia.|egészség",
+    "Quisiera pedir una cita para mañana.|Holnapra szeretnék időpontot kérni.|egészség",
+    "¿Hay una farmacia de guardia cerca?|Van a közelben ügyeletes gyógyszertár?|egészség",
+    # Útbaigazítás
+    "Perdone, ¿cómo llego a la estación de tren?|Elnézést, hogyan jutok el a vasútállomásra?|város",
+    "Siga todo recto y tome la segunda calle a la izquierda.|Menjen egyenesen, és a második utcán forduljon balra.|város",
+    "Está a unos diez minutos a pie.|Gyalog körülbelül tíz perc.|város",
+    "¿Está lejos de aquí? – No, está muy cerca.|Messze van innen? – Nem, nagyon közel van.|város",
+    "¿Qué autobús va al centro?|Melyik busz megy a belvárosba?|város",
+    # Szálloda, utazás
+    "Tengo una reserva a nombre de Nagy.|Nagy névre van foglalásom.|utazás",
+    "¿El desayuno está incluido?|A reggeli benne van az árban?|utazás",
+    "¿A qué hora hay que dejar la habitación?|Hány órakor kell elhagyni a szobát?|utazás",
+    "El aire acondicionado no funciona.|Nem működik a légkondicionáló.|utazás",
+    "¿A qué hora sale el próximo tren para Valencia?|Hánykor indul a következő vonat Valenciába?|utazás",
+    "El año pasado fuimos de vacaciones a Andalucía.|Tavaly Andalúziába mentünk nyaralni.|utazás",
+    "Este verano voy a viajar a Perú con unos amigos.|Idén nyáron néhány barátommal Perube fogok utazni.|utazás",
+    # Időjárás, szabadidő
+    "¿Qué tiempo hace hoy? – Hace sol, pero hace un poco de viento.|Milyen idő van ma? – Süt a nap, de fúj egy kicsit a szél.|természet",
+    "¿Te apetece ir al cine esta noche?|Van kedved ma este moziba menni?|szabadidő",
+    "Lo siento, no puedo, tengo que estudiar.|Sajnálom, nem tudok, tanulnom kell.|szabadidő",
+    "¡Qué buena idea! ¿A qué hora quedamos?|Milyen jó ötlet! Hánykor találkozunk?|szabadidő",
+    "En mi tiempo libre me gusta leer y hacer deporte.|Szabadidőmben szeretek olvasni és sportolni.|szabadidő",
+    "Estoy de acuerdo contigo.|Egyetértek veled.|szabadidő",
+    "En mi opinión, es mejor vivir en el campo.|Véleményem szerint jobb vidéken élni.|szabadidő",
+    # Levél, telefon
+    "Querida Ana: ¿Qué tal estás?|Kedves Anna! Hogy vagy?|levél",
+    "Te escribo para contarte mis vacaciones.|Azért írok, hogy elmeséljem a nyaralásomat.|levél",
+    "Muchas gracias por tu carta.|Nagyon köszönöm a leveledet.|levél",
+    "Espero tu respuesta pronto.|Várom mielőbbi válaszodat.|levél",
+    "Un abrazo muy fuerte, Kati.|Sok szeretettel ölel: Kati.|levél",
+    "Estimado señor López:|Tisztelt López úr!|levél",
+    "Le saluda atentamente, Péter Kovács.|Tisztelettel: Kovács Péter.|levél",
+    "Hola, soy María. ¿Puedo hablar con Andrés?|Szia, Mária vagyok. Beszélhetnék Andrással?|levél",
+    "Un momento, ahora se pone.|Egy pillanat, máris adom.|levél",
+    "¿Quiere dejar un mensaje?|Szeretne üzenetet hagyni?|levél",
+    ""]

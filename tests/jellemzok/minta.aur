@@ -1,0 +1,91 @@
+# Mintaillesztés (3.5): atom, ennes-minta kötéssel, őrfeltétel (when), cond.
+enum Alak
+    Kor(r: int)
+    Negyzet(a: int)
+
+fn leir(r: (atom, int)) -> string
+    match r
+        (:ok, v) when v > 10 => return $"nagy: {v}"
+        (:ok, v) => return $"ok: {v}"
+        (:hiba, _) => return "hiba"
+        _ => return "más"
+
+fn szin(a: atom) -> int
+    match a
+        :piros | :voros => return 1
+        :zold => return 2
+        _ => return 0
+
+fn elojel(n: int) -> string
+    match n
+        0 => return "nulla"
+        k when k < 0 => return "negatív"
+        _ => return "pozitív"
+
+fn alak(p: (Alak, string)) -> int
+    match p
+        (Kor(r), "nagy") => return r * 100
+        (Kor(r), _) => return r
+        (Negyzet(a), nev) when nev == "x" => return -a
+        (_, _) => return 0
+
+fn osztaly(n: int) -> string
+    cond
+        n < 0 => return "negatív"
+        n < 10 => return "kicsi"
+        n < 100 => return "közepes"
+        _ => return "nagy"
+
+fn felsorolt(a: Alak) -> int
+    match a
+        Kor(r) when r > 5 => return 1
+        Kor(_) => return 2
+        Negyzet(_) => return 3
+
+test "ennes-minta atommal és kötéssel"
+    assert leir((:ok, 50)) == "nagy: 50"
+    assert leir((:ok, 3)) == "ok: 3"
+    assert leir((:hiba, 1)) == "hiba"
+    assert leir((:mas, 1)) == "más"
+
+test "atom-minta és |"
+    assert szin(:voros) == 1
+    assert szin(:zold) == 2
+    assert szin(:kek) == 0
+
+test "őrfeltétel puszta kötéssel"
+    assert elojel(0) == "nulla"
+    assert elojel(-4) == "negatív"
+    assert elojel(9) == "pozitív"
+
+test "felsorolt változat ennesben, őrfeltétel"
+    assert alak((Alak.Kor(2), "nagy")) == 200
+    assert alak((Alak.Kor(2), "kis")) == 2
+    assert alak((Alak.Negyzet(4), "x")) == -4
+    assert alak((Alak.Negyzet(4), "y")) == 0
+    assert felsorolt(Alak.Kor(9)) == 1
+    assert felsorolt(Alak.Kor(1)) == 2
+    assert felsorolt(Alak.Negyzet(1)) == 3
+
+test "cond"
+    assert osztaly(-1) == "negatív"
+    assert osztaly(5) == "kicsi"
+    assert osztaly(50) == "közepes"
+    assert osztaly(500) == "nagy"
+    n := 0
+    for i in 0..10
+        cond
+            i % 2 == 0 => n = n + 1
+            i == 9 =>
+                n = n + 100
+    assert n == 105
+
+test "match a ciklusban: break és continue az ágban"
+    db := 0
+    for x in [(:tovabb, 1), (:kihagy, 2), (:tovabb, 3), (:stop, 4), (:tovabb, 5)]
+        match x
+            (:kihagy, _) => continue
+            (:stop, _) => break
+            (_, v) when v > 0 => db = db + v
+            _ => db = db - 1000
+    assert db == 4

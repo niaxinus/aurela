@@ -1,0 +1,9 @@
+# hiba: 9:10: a(z) 'szamlalo' BPF-map: elérése m[k], m[k] = v, m.van(k), m.torol(k) és m.kulcsok() (más használat nem lehet)
+use bpf
+szamlalo: {u32: u64} = {}
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    szamlalo[u32(1)] = szamlalo[u32(1)] + 1
+    return bpf.ATENGED
+fn main()
+    m := szamlalo

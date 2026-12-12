@@ -1,0 +1,10 @@
+# aurela mer – fordító: /home/nyufo/.cargo/bin/aurela; ismétlés: 7 (a legjobb idő, ms)
+feladatok	313.218
+indulas	1.617
+lambda	139.802
+osztas	400.563
+rekord	183.666
+rekurzio	183.783
+szita	176.865
+szotar	345.760
+szoveg	228.914

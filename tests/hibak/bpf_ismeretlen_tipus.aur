@@ -1,0 +1,7 @@
+# hiba: 4:13: ismeretlen típus: 'bpf.Csomag' (létezik: bpf.Xdp, bpf.Tracepoint, bpf.Lsm, bpf.Utemezo, bpf.Ut, bpf.Gyuru[T])
+use bpf
+@bpf("xdp")
+fn szur(cs: bpf.Csomag) -> int
+    return 2
+fn main()
+    x := 1

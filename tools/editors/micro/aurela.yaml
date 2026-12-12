@@ -1,0 +1,27 @@
+# Aurela szintaxiskiemelés a microhoz
+filetype: aurela
+
+detect:
+    filename: "\\.aur$"
+
+rules:
+    - statement: "\\b(module|use|as|pub|const|record|enum|match|test|init|assert|unsafe|extern|packed|async|await|try|fn|return|if|elif|else|while|for|in|break|continue|and|or|not|cond|when)\\b"
+    - type: "\\b(int|float|bool|string|atom|Task|Csatorna|u8|u16|u32|u64|i8|i16|i32|f32|bajtok|mutato)\\b"
+    - constant.bool: "\\b(true|false)\\b"
+    # atom (3.5): :ok (nem név vagy szám után)
+    - constant: "\\B:[A-Za-z_]\\w*"
+    - special: "\\b(io|ido|fajl|math|gpu|bit|hiba|len)\\b"
+    - constant.number: "\\b(0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*(\\.[0-9]+)?([eE][+-]?[0-9]+)?)\\b"
+    - identifier: "\\b[A-Za-z_]\\w*\\("
+    - symbol.operator: "(\\|>|=>|->|:=|\\.\\.|==|!=|<=|>=|\\b2>>?|>>|[-+*/%<>=!])"
+    - constant.string:
+        start: "\""
+        end: "\""
+        skip: "\\\\."
+        rules:
+            - constant.specialChar: "\\\\[nt\\\\\"0]"
+    - comment:
+        start: "#"
+        end: "$"
+        rules:
+            - todo: "(TODO|FIXME|XXX):?"

@@ -1,0 +1,32 @@
+module veletlen
+use rendszer
+use math
+
+# Véletlen bájtok a PATH-ban lévő harmonic-rng-ből (a rendszeren épp szóló hang
+# felharmonikusaiból). Ha nem szól semmi, vagy nincs meg a program, a beépített
+# math.veletlen_egesz a tartalék – erről a hívó a forras mezőből értesül.
+
+pub record Veletlen
+    bajtok: [int]
+    forras: string
+    harmonikus: bool
+
+pub async fn bajtok(n: int) -> Veletlen
+    kimenet := await rendszer.kimenet("harmonic-rng",
+        ["-q", "-t", "5", "-n", string(n), "-s", " ", "0", "255"]) else e =>
+        return tartalek(n, "harmonic-rng nem adott számot (" + e.levag() + ")")
+    ki: [int] = []
+    for darab in kimenet.levag().darabol("")
+        x := darab.egesz() else => -1
+        if x < 0 or x > 255
+            return tartalek(n, "harmonic-rng: értelmezhetetlen kimenet")
+        ki.push(x)
+    if len(ki) != n
+        return tartalek(n, "harmonic-rng: kevesebb számot adott")
+    return Veletlen(bajtok: ki, forras: "harmonic-rng (a szóló hang felharmonikusai)", harmonikus: true)
+
+fn tartalek(n: int, ok: string) -> Veletlen
+    ki: [int] = []
+    for i in 0..n
+        ki.push(math.veletlen_egesz(0, 256))
+    return Veletlen(bajtok: ki, forras: ok + " → tartalék: beépített math.veletlen", harmonikus: false)

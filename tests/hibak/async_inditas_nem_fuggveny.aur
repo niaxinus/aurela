@@ -1,0 +1,3 @@
+# hiba: 3:16: az async(…) első argumentuma (az indítási mód után) függvény kell legyen, nem 'int'
+fn main()
+    t := async(5, 1)

@@ -1,0 +1,402 @@
+module main
+use io (print)
+use ido
+use rendszer
+use gpu
+use math
+use banyasz
+use blokkfej
+use kereset
+use seged
+use sha256
+
+# AurelaBányász – Bitcoin-bányászat demó Aurela nyelven.
+#
+#   aurela run main.aur [demo] [kapcsolók]   demó bányászat valódi fejjel, könnyített céllal
+#   aurela run main.aur genezis              a genezisblokk nonce-ának megtalálása
+#   aurela run main.aur onteszt              beépített tesztek
+#   aurela run main.aur sugo
+#
+# A demó NEM csatlakozik a Bitcoin-hálózathoz, és nem küld be blokkot: a valódi kereset 0 $.
+# Az élesítéshez szükséges lépések: todo.html
+
+# ── beállítások (parancssor) ───────────────────────────────────────────────
+
+nehez_bit := 24          # -b: a demó célértéke ennyi vezető nullabitet kér
+blokk_db := 3            # -n: ennyi demóblokkot bányászik
+feladatok := 0           # -t: párhuzamos CPU-feladatok (0: ahány mag)
+max_mp := 120            # -m: legfeljebb ennyi másodpercig fut
+gpu_mod := false         # -g: gpu.map a CPU-feladatok helyett
+arfolyam := 0.0          # -a: BTC árfolyam USD-ben (0: lekérdezés)
+halo_hs := 0.0           # -h: hálózati hash-sebesség (0: lekérdezés)
+watt := 65.0             # -w: a gép fogyasztása bányászat közben
+kwh_ar := 0.25           # -k: áramár, USD / kWh
+offline := false         # --offline: nincs hálózati lekérdezés
+
+fn sugo()
+    print("AurelaBányász – Bitcoin-bányászat demó (Aurela)")
+    print("")
+    print("  demo      [kapcsolók]   demó bányászat (alapértelmezett)")
+    print("  genezis                 a genezisblokk (2009) nonce-ának újrabányászása")
+    print("  onteszt                 beépített tesztek")
+    print("")
+    print("  -b <bit>    demó nehézség: vezető nullabitek (alap: 24, 8..48)")
+    print("  -n <db>     bányászandó demóblokkok száma (alap: 3)")
+    print("  -t <db>     párhuzamos CPU-feladatok (alap: a magok száma)")
+    print("  -m <mp>     legfeljebb ennyi ideig fut (alap: 120)")
+    print("  -g          gpu.map (GPU, ha van) a CPU-feladatok helyett")
+    print("  -a <USD>    BTC árfolyam (alap: CoinGecko, különben beépített)")
+    print("  -h <H/s>    hálózati hash-sebesség (alap: mempool.space, pl. 9.6e20)")
+    print("  -w <watt>   fogyasztás (alap: 65)      -k <USD>  áramár / kWh (alap: 0.25)")
+    print("  --offline   nincs internetes lekérdezés, csak beépített értékek")
+    print("")
+    print("A demó nem csatlakozik a Bitcoin-hálózathoz: a valódi kereset mindig $0.00.")
+    print("Az élesítés lépései: todo.html")
+
+fn szam_arg(s: string, nev: string) -> float
+    v := s.tort() else =>
+        print("✖ érvénytelen érték a " + nev + " kapcsolónál: " + s)
+        io.kilep(2)
+        0.0
+    return v
+
+# ── demó ─────────────────────────────────────────────────────────────────────
+
+record Sablon
+    fej: blokkfej.Blokkfej
+    magassag: int
+    coinbase: [int]
+
+fn uzenet_txidk() -> [[int]]
+    # néhány demó "tranzakció", hogy a merkle-fának több szintje legyen
+    ki: [[int]] = []
+    for s in ["demo tx: Anna -> Bela 0.01 BTC", "demo tx: Bela -> Cili 0.002 BTC", "demo tx: Cili -> Dani 0.5 BTC"]
+        ki.push(sha256.dupla(seged.ascii_bajtok(s)))
+    return ki
+
+# Blokksablon: coinbase (BIP34 magasság + extranonce + üzenet) + demó tranzakciók → merkle-gyökér.
+fn sablon(elozo: [int], magassag: int, ido_: int, bits: int, extranonce: int, p: kereset.Piac) -> Sablon
+    jutalom_sat := int(kereset.JUTALOM_BTC * 100000000.0) + int(p.dij_btc * 100000000.0)
+    pk: [int] = [0x00, 0x14]                  # P2WPKH: OP_0 <20 bájt> – demó cím, csupa nulla
+    for i in 0..20
+        pk.push(0)
+    cb := blokkfej.coinbase_tx(magassag, "Aurela demo banyasz", extranonce, jutalom_sat, pk)
+    txidk: [[int]] = [blokkfej.txid(cb)]
+    for t in uzenet_txidk()
+        txidk.push(t)
+    f := blokkfej.Blokkfej(verzio: 0x20000000, elozo: elozo, merkle: blokkfej.merkle_gyoker(txidk),
+                           ido: ido_, bits: bits, nonce: 0)
+    return Sablon(fej: f, magassag: magassag, coinbase: cb)
+
+async fn unix_ido() -> int
+    s := await rendszer.kimenet("date", ["+%s"]) else => "1794268800"
+    return s.levag().egesz() else => 1794268800
+
+async fn magok() -> int
+    s := await rendszer.kimenet("nproc", []) else => "8"
+    return s.levag().egesz() else => 8
+
+async fn kor(mu: banyasz.Munka, kezdo: int, db: int) -> banyasz.Kor
+    if gpu_mod
+        return await banyasz.gpu_kor(mu, kezdo, db)
+    return await banyasz.cpu_kor(mu, kezdo, db, feladatok)
+
+fn vonal()
+    print("──────────────────────────────────────────────────────────────────────────")
+
+async fn demo()
+    print("AurelaBányász – DEMÓ (nem csatlakozik a Bitcoin-hálózathoz)")
+    vonal()
+    print("Piaci adatok:")
+    p := await kereset.lekerdez(arfolyam, halo_hs, offline)
+    kereset.kiir_piac(p)
+    vonal()
+
+    cel := blokkfej.nbits_cel(blokkfej.cel_nbits(blokkfej.cel_bitekbol(nehez_bit)))
+    bits := blokkfej.cel_nbits(cel)
+    if gpu_mod
+        print("Mód: gpu.map – " + gpu.eszkoz())
+    else
+        print("Mód: CPU, " + string(feladatok) + " párhuzamos feladat")
+    print("Demó célérték: " + seged.hexa(cel))
+    print("  nBits 0x" + seged.hexa(seged.le([], bits, 4).megfordit()) + ", nehézség "
+          + seged.tizedes(blokkfej.nehezseg(cel), 8) + ", várhatóan "
+          + seged.si(blokkfej.vart_probak(cel)) + "hash blokkonként")
+    print("  (a mainnet nehézsége most kb. " + seged.si(p.halo_hs * kereset.BLOKK_MP / 4294967296.0)
+          + ", azaz ~" + seged.si(p.halo_hs * kereset.BLOKK_MP) + "hash blokkonként)")
+    vonal()
+
+    elozo := seged.hexabol_forditva(p.csucs) else => blokkfej.nbits_cel(0)
+    magassag := p.magassag + 1
+    t_start := ido.most()
+    ossz_hash := 0
+    talalt := 0
+    db := 1_048_576
+    while talalt < blokk_db
+        most := await unix_ido()
+        extranonce := 0
+        s := sablon(elozo, magassag, most, bits, extranonce, p)
+        print("Blokk #" + seged.tagol(magassag) + " sablonja: előző " + seged.hexa_forditva(elozo).szelet(0, 24)
+              + "…, merkle " + seged.hexa_forditva(s.fej.merkle).szelet(0, 16) + "…, 4 tx")
+        mu := banyasz.elokeszit(s.fej, cel)
+        kezdo := 0
+        blokk_hash := 0
+        t_blokk := ido.most()
+        nonce := -1
+        while nonce < 0
+            if (ido.most() - t_start) / 1000 >= max_mp
+                break
+            if kezdo >= 4294967296 - db
+                # elfogyott a 32 bites nonce-tér: új extranonce → új coinbase → új merkle-gyökér
+                extranonce = extranonce + 1
+                s = sablon(elozo, magassag, most, bits, extranonce, p)
+                mu = banyasz.elokeszit(s.fej, cel)
+                kezdo = 0
+                print("  … nonce-tér kimerült, extranonce = " + string(extranonce))
+            k := await kor(mu, kezdo, db)
+            ossz_hash = ossz_hash + k.db
+            blokk_hash = blokk_hash + k.db
+            nonce = banyasz.ellenoriz(s.fej, cel, k.jeloltek)
+            kezdo = kezdo + db
+            # körméret igazítása kb. 1 másodperces körökhöz
+            if k.ms < 500 and db < 268_435_456
+                db = db * 2
+            elif k.ms > 2000 and db > 65_536
+                db = db / 2
+            hs := float(k.db) * 1000.0 / float(math.max(k.ms, 1))
+            eltelt := float(ido.most() - t_start) / 1000.0
+            print("  " + seged.si(float(blokk_hash)) + "hash  " + seged.si(hs) + "H/s  "
+                  + "| valódi kereset: $0.00 | várható érték eddig: "
+                  + seged.dollar(float(ossz_hash) * kereset.hash_usd(p)) + " | " + seged.tizedes(eltelt, 1) + " mp")
+        if nonce < 0
+            print("⏱ elérte a " + string(max_mp) + " mp-es időkorlátot")
+            break
+        s.fej.nonce = nonce
+        h := blokkfej.hash(s.fej)
+        talalt = talalt + 1
+        ms := ido.most() - t_blokk
+        print("✔ DEMÓBLOKK MEGVAN  #" + seged.tagol(magassag))
+        print("    hash:   " + seged.hexa_forditva(h) + "  (" + string(blokkfej.nullabitek(h)) + " nullabit)")
+        print("    nonce:  " + string(nonce) + "   extranonce: " + string(extranonce) + "   idő: "
+              + seged.tizedes(float(ms) / 1000.0, 2) + " mp")
+        print("    fej:    " + seged.hexa(blokkfej.sorosit(s.fej)))
+        print("    ha ez éles blokk lett volna: " + seged.dollar(kereset.blokk_usd(p))
+              + "  (" + seged.tizedes(kereset.JUTALOM_BTC + p.dij_btc, 4) + " BTC)")
+        print("    valódi kereset: $0.00 (a demóblokk nem kerül a hálózatra)")
+        vonal()
+        elozo = h
+        magassag = magassag + 1
+
+    osszesit(p, ossz_hash, ido.most() - t_start, talalt)
+
+fn osszesit(p: kereset.Piac, ossz_hash: int, ms: int, talalt: int)
+    mp := float(math.max(ms, 1)) / 1000.0
+    hs := float(ossz_hash) / mp
+    print("ÖSSZESÍTÉS")
+    print("  futásidő:                 " + seged.tizedes(mp, 1) + " mp")
+    print("  kipróbált hash:           " + seged.tagol(ossz_hash))
+    print("  átlagos sebesség:         " + seged.si(hs) + "H/s")
+    print("  megtalált demóblokkok:    " + string(talalt) + " db  (" + string(nehez_bit) + " nullabites demó-céllal)")
+    print("")
+    print("  💲 MEGKERESETT ÖSSZEG (valódi):   $0.00")
+    print("     demó-érték (ha mind éles lett volna): " + seged.dollar(float(talalt) * kereset.blokk_usd(p)))
+    print("     a futás várható értéke a mainneten:   " + seged.dollar(float(ossz_hash) * kereset.hash_usd(p)))
+    print("")
+    print("  Valós várakozás ezzel a sebességgel (" + seged.si(hs) + "H/s), solo bányászattal:")
+    bevetel := kereset.usd_mp(p, hs)
+    aram := kereset.aram_usd_mp(watt, kwh_ar)
+    print("    bevétel:   " + seged.dollar(bevetel * 3600.0) + " / óra   "
+          + seged.dollar(bevetel * 86400.0) + " / nap   " + seged.dollar(bevetel * 31557600.0) + " / év")
+    print("    áram:      " + seged.dollar(aram * 86400.0) + " / nap   (" + seged.tizedes(watt, 0) + " W, "
+          + seged.dollar(kwh_ar) + "/kWh)")
+    print("    nettó:     " + seged.dollar((bevetel - aram) * 86400.0) + " / nap   "
+          + seged.dollar((bevetel - aram) * 31557600.0) + " / év")
+    print("    egy mainnet-blokk várható ideje: " + seged.idotartam(kereset.solo_mp(p, hs))
+          + "  (a világegyetem kora ~13 800 000 000 év)")
+    print("")
+    print("  Élesítés: todo.html")
+
+# ── genezis ─────────────────────────────────────────────────────────────────
+
+const GENEZIS_TX = "01000000010000000000000000000000000000000000000000000000000000000000000000ffffffff4d04ffff001d0104455468652054696d65732030332f4a616e2f32303039204368616e63656c6c6f72206f6e206272696e6b206f66207365636f6e64206261696c6f757420666f722062616e6b73ffffffff0100f2052a01000000434104678afdb0fe5548271967f1a67130b7105cd6a828e03909a67962e0ea1f61deb649f6bc3f4cef38c4f35504e51ec112de5c384df7ba0b8d578a4c702b6bf11d5fac00000000"
+const GENEZIS_HASH = "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+const GENEZIS_NONCE = 2083236893
+
+fn genezis_fej() -> blokkfej.Blokkfej!
+    tx := try seged.hexabol(GENEZIS_TX)
+    nullak: [int] = []
+    for i in 0..32
+        nullak.push(0)
+    return blokkfej.Blokkfej(verzio: 1, elozo: nullak, merkle: blokkfej.merkle_gyoker([blokkfej.txid(tx)]),
+                             ido: 1231006505, bits: 0x1d00ffff, nonce: 0)
+
+async fn genezis() -> bool!
+    print("A genezisblokk (2009. jan. 3.) újrabányászása a valódi fejjel és céllal")
+    f := try genezis_fej()
+    print("  merkle-gyökér (a coinbase tx-ből számolva): " + seged.hexa_forditva(f.merkle))
+    cel := blokkfej.nbits_cel(f.bits)
+    print("  nBits 0x1d00ffff → cél: " + seged.hexa(cel))
+    ablak := 4_194_304
+    kezdo := (GENEZIS_NONCE / ablak) * ablak
+    print("  keresési ablak: " + seged.tagol(kezdo) + " … " + seged.tagol(kezdo + ablak - 1)
+          + "  (a teljes 2^32-es tér ~1/" + string(4294967296 / ablak) + "-a)")
+    mu := banyasz.elokeszit(f, cel)
+    k := await kor(mu, kezdo, ablak)
+    nonce := banyasz.ellenoriz(f, cel, k.jeloltek)
+    print("  " + seged.tagol(k.db) + " hash, " + seged.tizedes(float(k.ms) / 1000.0, 2) + " mp, "
+          + seged.si(float(k.db) * 1000.0 / float(math.max(k.ms, 1))) + "H/s")
+    if nonce < 0
+        print("✖ nem található megfelelő nonce")
+        return false
+    f.nonce = nonce
+    h := blokkfej.hash_hexa(f)
+    print("  talált nonce: " + string(nonce))
+    print("  hash:         " + h)
+    if nonce == GENEZIS_NONCE and h == GENEZIS_HASH
+        print("✔ egyezik a valódi genezisblokkal")
+        return true
+    print("✖ eltér a valódi genezisblokktól")
+    return false
+
+# ── önteszt ─────────────────────────────────────────────────────────────────
+
+hibak := 0
+
+fn ell(nev: string, ok: bool)
+    if ok
+        print("  ✔ " + nev)
+    else
+        print("  ✖ " + nev)
+        hibak = hibak + 1
+
+async fn onteszt() -> bool!
+    print("SHA-256 (FIPS 180-4):")
+    ell("\"\"", seged.hexa(sha256.osszeg([])) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855")
+    ell("\"abc\"", seged.hexa(sha256.osszeg(seged.ascii_bajtok("abc"))) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    ell("448 bites üzenet", seged.hexa(sha256.osszeg(seged.ascii_bajtok("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")))
+        == "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1")
+    ell("SHA256d(\"hello\")", seged.hexa(sha256.dupla(seged.ascii_bajtok("hello")))
+        == "9595c9df90075148eb06860365df33584b75bff782a510c6cd4883a419833d50")
+
+    print("Blokkfej:")
+    tx := try seged.hexabol(GENEZIS_TX)
+    ell("genezis coinbase txid = merkle-gyökér", seged.hexa_forditva(blokkfej.txid(tx))
+        == "4a5e1e4baab89f3a32518a88c31bc87f618f76673e2cc77ab2127b7afdeda33b")
+    f := try genezis_fej()
+    f.nonce = GENEZIS_NONCE
+    ell("genezis blokkhash", blokkfej.hash_hexa(f) == GENEZIS_HASH)
+    ell("80 bájtos fej", len(blokkfej.sorosit(f)) == 80)
+    cel := blokkfej.nbits_cel(0x1d00ffff)
+    ell("nBits 0x1d00ffff → cél", seged.hexa(cel) == "00000000ffff0000000000000000000000000000000000000000000000000000")
+    ell("cél → nBits", blokkfej.cel_nbits(cel) == 0x1d00ffff)
+    ell("nBits 0x17034b33 oda-vissza", blokkfej.cel_nbits(blokkfej.nbits_cel(0x17034b33)) == 0x17034b33)
+    ell("genezis hash a cél alatt", blokkfej.megfelel(blokkfej.hash(f), cel))
+    g := f
+    g.nonce = GENEZIS_NONCE + 1
+    ell("nonce+1 hash-e nincs a cél alatt", not blokkfej.megfelel(blokkfej.hash(g), cel))
+    ell("nehézség(0x1d00ffff) = 1", seged.tizedes(blokkfej.nehezseg(cel), 6) == "1.000000")
+    ell("20 bites demó-cél", seged.hexa(blokkfej.cel_bitekbol(20)).szelet(0, 8) == "00000fff")
+    ell("BIP34 magasság 840000", blokkfej.magassag_bajtok(840000) == [0x40, 0xd1, 0x0c])
+
+    print("Merkle-fa:")
+    a := sha256.dupla([1])
+    b := sha256.dupla([2])
+    c := sha256.dupla([3])
+    ab := sha256.dupla(seged.osszefuz(a, b))
+    cc := sha256.dupla(seged.osszefuz(c, c))
+    ell("1 tx: a gyökér maga a txid", blokkfej.merkle_gyoker([a]) == a)
+    ell("3 tx: páratlan szint duplázása", blokkfej.merkle_gyoker([a, b, c]) == sha256.dupla(seged.osszefuz(ab, cc)))
+
+    print("Bányászmag (midstate + kibontott SHA256d) a genezis nonce körül:")
+    mu := banyasz.elokeszit(f, cel)
+    k1 := await banyasz.cpu_kor(mu, GENEZIS_NONCE - 5000, 10000, 4)
+    ell("CPU-feladatok megtalálják", banyasz.ellenoriz(f, cel, k1.jeloltek) == GENEZIS_NONCE)
+    k2 := await banyasz.gpu_kor(mu, GENEZIS_NONCE - 5000, 10000)
+    ell("gpu.map megtalálja", banyasz.ellenoriz(f, cel, k2.jeloltek) == GENEZIS_NONCE)
+
+    print("Kereset:")
+    p := kereset.tartalek()
+    p.arfolyam = 100000.0
+    p.dij_btc = 0.0
+    p.halo_hs = 1.0e21
+    ell("blokkérték 3.125 BTC × $100 000", seged.dollar(kereset.blokk_usd(p)) == "$312 500.00")
+    ell("1 PH/s → $45.00/nap (1e-6 × 144 × $312 500)", seged.dollar(kereset.usd_mp(p, 1.0e15) * 86400.0) == "$45.00")
+    js := kereset.json_szam("{\"bitcoin\":{\"usd\":74815}}", "usd") else => 0.0
+    ell("JSON-szám", js == 74815.0)
+    ell("dollárformátum kis összegre", seged.dollar(0.000001234) == "$0.00000123")
+
+    if hibak == 0
+        print("Minden teszt sikeres.")
+        return true
+    print(string(hibak) + " teszt hibás.")
+    return false
+
+# ── parancssor ──────────────────────────────────────────────────────────────
+
+fn main()
+    nyers := io.argumentumok()
+    args: [string] = []
+    i := 0
+    while i < len(nyers)
+        a := nyers[i]
+        van_ertek := i + 1 < len(nyers)
+        if a == "-b" and van_ertek
+            nehez_bit = int(szam_arg(nyers[i + 1], a))
+            i = i + 2
+        elif a == "-n" and van_ertek
+            blokk_db = int(szam_arg(nyers[i + 1], a))
+            i = i + 2
+        elif a == "-t" and van_ertek
+            feladatok = int(szam_arg(nyers[i + 1], a))
+            i = i + 2
+        elif a == "-m" and van_ertek
+            max_mp = int(szam_arg(nyers[i + 1], a))
+            i = i + 2
+        elif a == "-a" and van_ertek
+            arfolyam = szam_arg(nyers[i + 1], a)
+            i = i + 2
+        elif a == "-h" and van_ertek
+            halo_hs = szam_arg(nyers[i + 1], a)
+            i = i + 2
+        elif a == "-w" and van_ertek
+            watt = szam_arg(nyers[i + 1], a)
+            i = i + 2
+        elif a == "-k" and van_ertek
+            kwh_ar = szam_arg(nyers[i + 1], a)
+            i = i + 2
+        elif a == "-g"
+            gpu_mod = true
+            i = i + 1
+        elif a == "--offline"
+            offline = true
+            i = i + 1
+        else
+            args.push(a)
+            i = i + 1
+    if nehez_bit < 8 or nehez_bit > 48
+        print("✖ a -b értéke 8 és 48 között legyen")
+        io.kilep(2)
+    if feladatok <= 0
+        feladatok = await magok()
+
+    parancs := "demo"
+    if len(args) > 0
+        parancs = args[0]
+    if parancs == "demo"
+        await demo()
+    elif parancs == "genezis"
+        ok := await genezis() else e =>
+            print("✖ hiba: " + e)
+            false
+        if not ok
+            io.kilep(1)
+    elif parancs == "onteszt"
+        ok := await onteszt() else e =>
+            print("✖ hiba: " + e)
+            false
+        if not ok
+            io.kilep(1)
+    else
+        sugo()
+        if parancs != "sugo" and parancs != "-?" and parancs != "--help"
+            io.kilep(1)

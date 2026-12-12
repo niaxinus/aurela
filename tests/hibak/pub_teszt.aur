@@ -1,0 +1,5 @@
+# hiba: 2:1: tesztblokk nem lehet 'pub'
+pub test "x"
+    assert true
+fn main()
+    return

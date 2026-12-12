@@ -1,0 +1,5 @@
+// Az Aurela tiltja a tabulátoros behúzást: szóközök, 4-es lépés
+{
+    "translate_tabs_to_spaces": true,
+    "tab_size": 4
+}

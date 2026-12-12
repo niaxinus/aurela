@@ -1,0 +1,364 @@
+module kevero
+use bit
+use math
+use sha256
+use seged
+
+# BitKeverő – változó szélességű bitláncokkal dolgozó titkosító.
+#
+# A bemenet bájtjait egyetlen hosszú bitfolyamnak tekintjük (bájtonként a legfelső bittel
+# kezdve). Ebből egymás után bitláncokat vágunk ki, de a láncok szélessége NEM állandó:
+# minden lánchoz a kulcsfolyam sorsol egy új szélességet MIN_SZEL..MAX_SZEL (5..56) bit
+# között. A láncok így a bájthatárokon keresztül fűzik össze a bájtok bitjeit: egy 23 bites
+# lánc például az egyik bájt utolsó 3 bitjétől a harmadik bájt végéig tart.
+#
+# A szélességek sorozata a jelszóból és a harmonic-rng-ből sorsolt sóból jön, ezért más
+# jelszóval, és ugyanazzal a jelszóval is minden titkosításnál, más a darabolás.
+#
+# Egy w bites lánc útja (minden lépés megfordítható a w bites tartományon):
+#   x ← x ⊕ kulcsfolyam (w bit)
+#   x ← x ⊕ láncolási állapot (az előző titkos láncokból, CBC-szerűen)
+#   KOROK-szor:
+#     x ← (x + körkulcs) mod 2^w              összeadás: nemlineáris a XOR-hoz képest
+#     x ← x ⊕ (x ≫ s)                         xorshift a w biten belül
+#     x ← perm_w(x)                           a kulcsból kevert bitpermutáció
+#     x ← x ⋘ t  (w bites forgatás)
+#   állapot ← (állapot ⋘ 23) ⊕ x              (61 bites állapot)
+#
+# Két menet fut, külön kulcsokkal és külön szélesség-sorozattal:
+#   1. előre (a folyam elejétől a vége felé),
+#   2. hátra (a végétől az eleje felé).
+# A láncolás miatt az 1. menetben egy bit a mögötte lévő összes láncra hat, a 2. menetben
+# az előtte lévőkre, így végül egyetlen nyílt bit az egész titkos szöveget megváltoztatja.
+# A két menet láncai más helyen vágnak, a láncok határai tehát elcsúsznak egymáshoz képest.
+#
+# A titkos szöveg pontosan olyan hosszú, mint a nyílt (a bitek száma megmarad).
+#
+# Fájlformátum:
+#   "BKV1" (4) | só (16) | titkos bájtok (n) | HMAC-SHA256 (32)
+# A HMAC az egész előtte álló részt hitelesíti; hibás jelszónál vagy sérült fájlnál a
+# visszafejtés el sem indul.
+#
+# Oktatási célú, saját konstrukció: nem auditált, valódi titkok védelmére AES/ChaCha20 való.
+
+pub const SO_HOSSZ = 16
+pub const MIN_SZEL = 5
+pub const MAX_SZEL = 56          # legfeljebb 56: így a bitgyűjtő sosem lépi túl a 63 bitet
+pub const KOROK = 3
+const ALLAPOT_SZEL = 61
+const KDF_KOROK = 2000
+const MAGIC: [int] = [0x42, 0x4B, 0x56, 0x31]   # "BKV1"
+pub const FEJ_HOSSZ = 20
+pub const MAC_HOSSZ = 32
+
+# Egy bitszélesség kulcsból származó paraméterei.
+pub record Szelesseg
+    w: int
+    osszeado: [int]        # körönként egy w bites szám
+    tolas: [int]           # a xorshift mértéke (1..w-1; w = 1-nél 0)
+    forgatas: [int]        # körönként 0..w-1
+    perm: [int]            # perm[i]: az i. bit új helye
+    inv: [int]
+
+# Egy menet kulcsanyaga.
+pub record Menet
+    alk: [int]             # 32 bájtos alkulcs
+    iv: int                # a láncolási állapot kezdőértéke
+    tabla: [Szelesseg]     # tabla[w] a w bites láncok paraméterei (w = 0..MAX_SZEL)
+
+pub record Kulcsok
+    elore: Menet
+    hatra: Menet
+    mac: [int]
+
+pub record Statisztika
+    darab: int             # hány bitlánc volt
+    legkisebb: int
+    legnagyobb: int
+    osszes_bit: int
+    elso: [int]            # az első néhány lánc szélessége (bemutatáshoz)
+    gyakorisag: [int]      # gyakorisag[w]: hány w bites lánc volt
+
+pub record MenetEredmeny
+    adat: [int]
+    stat: Statisztika
+
+pub record Csomag
+    bajtok: [int]
+    elore: Statisztika
+    hatra: Statisztika
+
+# ── kulcsok ──────────────────────────────────────────────────────────────────
+
+# Jelszó + só → 32 bájt (ismételt SHA-256, hogy a jelszópróbálgatás lassú legyen).
+pub fn kulcs_szarmaztat(jelszo: [int], so: [int]) -> [int]
+    k := sha256.osszeg(seged.osszefuz(so, jelszo))
+    for i in 0..KDF_KOROK
+        k = sha256.osszeg(seged.osszefuz(k, so))
+    return k
+
+fn alkulcs(kulcs: [int], jel: int) -> [int]
+    m := kulcs
+    m.push(0x4B)
+    m.push(jel)
+    return sha256.osszeg(m)
+
+# Egy 32 bájtos kulcsfolyam-blokk: SHA-256(előtag ‖ számláló).
+fn folyam_blokk(elotag: [int], sz: int) -> [int]
+    return sha256.osszeg(seged.hozzafuz_szam(elotag, sz, 4))
+
+# n bájt kulcsfolyam az előtagból.
+fn kulcsfolyam(elotag: [int], n: int) -> [int]
+    ki: [int] = []
+    sz := 0
+    while len(ki) < n
+        for x in folyam_blokk(elotag, sz)
+            if len(ki) < n
+                ki.push(x)
+        sz = sz + 1
+    return ki
+
+pub fn szelesseg_param(alk: [int], w: int) -> Szelesseg
+    elotag := alk
+    elotag.push(0x57)
+    elotag.push(w)
+    anyag := kulcsfolyam(elotag, KOROK * 10 + 2 * w)
+    poz := 0
+    oa: [int] = []
+    to: [int] = []
+    fo: [int] = []
+    for r in 0..KOROK
+        oa.push(bit.es(seged.szam(anyag, poz, 8), bit.maszk(w)))
+        poz = poz + 8
+        if w > 1
+            to.push(1 + anyag[poz] % (w - 1))
+        else
+            to.push(0)
+        fo.push(anyag[poz + 1] % w)
+        poz = poz + 2
+
+    # Fisher–Yates keverés a bitpozíciókra
+    perm: [int] = []
+    for i in 0..w
+        perm.push(i)
+    i := w - 1
+    while i > 0
+        j := (anyag[poz] * 256 + anyag[poz + 1]) % (i + 1)
+        poz = poz + 2
+        cs := perm[i]
+        perm[i] = perm[j]
+        perm[j] = cs
+        i = i - 1
+    inv: [int] = []
+    for k in 0..w
+        inv.push(0)
+    for k, hova in perm
+        inv[hova] = k
+    return Szelesseg(w: w, osszeado: oa, tolas: to, forgatas: fo, perm: perm, inv: inv)
+
+fn menet_kulcs(kulcs: [int], jel: int) -> Menet
+    alk := alkulcs(kulcs, jel)
+    elotag := alk
+    elotag.push(0x49)
+    iv := bit.es(seged.szam(kulcsfolyam(elotag, 8), 0, 8), bit.maszk(ALLAPOT_SZEL))
+    tabla: [Szelesseg] = []
+    for w in 0..MAX_SZEL + 1
+        if w == 0
+            tabla.push(Szelesseg(w: 0, osszeado: [], tolas: [], forgatas: [], perm: [], inv: []))
+        else
+            tabla.push(szelesseg_param(alk, w))
+    return Menet(alk: alk, iv: iv, tabla: tabla)
+
+pub fn kulcsok(jelszo: [int], so: [int]) -> Kulcsok
+    k := kulcs_szarmaztat(jelszo, so)
+    return Kulcsok(elore: menet_kulcs(k, 1), hatra: menet_kulcs(k, 2), mac: alkulcs(k, 3))
+
+# ── HMAC-SHA256 (RFC 2104) ───────────────────────────────────────────────────
+
+pub fn hmac(kulcs: [int], uzenet: [int]) -> [int]
+    k := kulcs
+    if len(k) > 64
+        k = sha256.osszeg(k)
+    while len(k) < 64
+        k.push(0)
+    belso: [int] = []
+    kulso: [int] = []
+    for x in k
+        belso.push(bit.kizaro(x, 0x36))
+        kulso.push(bit.kizaro(x, 0x5C))
+    return sha256.osszeg(seged.osszefuz(kulso, sha256.osszeg(seged.osszefuz(belso, uzenet))))
+
+# ── bitfolyam ────────────────────────────────────────────────────────────────
+
+# w bit (w ≤ 63) a bájtlista poz. bitjétől (0 = az első bájt legfelső bitje).
+pub fn bitek_olvas(b: [int], poz: int, w: int) -> int
+    x := 0
+    p := poz
+    maradt := w
+    while maradt > 0
+        bi := p / 8
+        off := p % 8
+        k := math.min(8 - off, maradt)
+        x = bit.vagy(bit.balra(x, k), bit.es(bit.jobbra(b[bi], 8 - off - k), bit.maszk(k)))
+        p = p + k
+        maradt = maradt - k
+    return x
+
+# ── egy lánc keverése ────────────────────────────────────────────────────────
+
+fn permutal(x: int, p: [int], w: int) -> int
+    y := 0
+    for i in 0..w
+        if bit.van(x, i)
+            y = bit.beallit(y, p[i])
+    return y
+
+pub fn lanc_kever(sz: Szelesseg, x0: int) -> int
+    w := sz.w
+    m := bit.maszk(w)
+    x := x0
+    for r in 0..KOROK
+        x = bit.es(x + sz.osszeado[r], m)
+        if sz.tolas[r] > 0
+            x = bit.kizaro(x, bit.jobbra(x, sz.tolas[r]))
+        x = permutal(x, sz.perm, w)
+        x = bit.forgat_balra(x, sz.forgatas[r], w)
+    return x
+
+pub fn lanc_visszakever(sz: Szelesseg, y0: int) -> int
+    w := sz.w
+    m := bit.maszk(w)
+    x := y0
+    r := KOROK - 1
+    while r >= 0
+        x = bit.forgat_jobbra(x, sz.forgatas[r], w)
+        x = permutal(x, sz.inv, w)
+        s := sz.tolas[r]
+        if s > 0
+            # x ⊕ (x ≫ s) megfordítása: a felső bitektől lefelé, s bitenként áll helyre
+            y := x
+            for k in 0..w / s + 1
+                x = bit.kizaro(y, bit.jobbra(x, s))
+        x = bit.es(x - sz.osszeado[r], m)
+        r = r - 1
+    return x
+
+# ── egy menet a teljes bitfolyamon ───────────────────────────────────────────
+
+# elore = true: a folyam elejétől halad; false: a végétől visszafelé.
+# kever = true: titkosít, false: visszafejt. A láncok helye és szélessége csak a kulcstól
+# függ, így a visszafejtés ugyanazokat a láncokat ugyanabban a sorrendben kapja meg.
+pub fn menet(adat: [int], mk: Menet, elore: bool, kever: bool) -> MenetEredmeny
+    ki := adat
+    n_bit := 8 * len(adat)
+    elotag := mk.alk
+    elotag.push(0x46)
+    puffer: [int] = []
+    pp := 0
+    blokk_sz := 0
+    allapot := mk.iv
+    hatar := 0                       # előre: a következő lánc eleje; hátra: a feldolgozatlan rész vége
+    if not elore
+        hatar = n_bit
+
+    darab := 0
+    legkisebb := 1000
+    legnagyobb := 0
+    elso: [int] = []
+    gyak: [int] = []
+    for w in 0..MAX_SZEL + 1
+        gyak.push(0)
+
+    while (elore and hatar < n_bit) or (not elore and hatar > 0)
+        # legalább 9 bájt kulcsfolyam kell ehhez a lánchoz (2: szélesség, ≤ 7: XOR)
+        if pp + 9 > len(puffer)
+            uj := puffer.szelet(pp, len(puffer))
+            for x in folyam_blokk(elotag, blokk_sz)
+                uj.push(x)
+            puffer = uj
+            pp = 0
+            blokk_sz = blokk_sz + 1
+
+        w := MIN_SZEL + (puffer[pp] * 256 + puffer[pp + 1]) % (MAX_SZEL - MIN_SZEL + 1)
+        pp = pp + 2
+        maradek := n_bit - hatar
+        if not elore
+            maradek = hatar
+        if w > maradek
+            w = maradek               # a folyam végén az utolsó lánc rövidebb lehet
+        kb := (w + 7) / 8
+        kf := bit.es(seged.szam(puffer, pp, kb), bit.maszk(w))
+        pp = pp + kb
+        m := bit.maszk(w)
+        sz := mk.tabla[w]
+
+        kezdo := hatar
+        if elore
+            hatar = hatar + w
+        else
+            kezdo = hatar - w
+            hatar = kezdo
+
+        x := bitek_olvas(ki, kezdo, w)
+        y := 0
+        titkos := 0
+        if kever
+            y = lanc_kever(sz, bit.kizaro(bit.kizaro(x, kf), bit.es(allapot, m)))
+            titkos = y
+        else
+            titkos = x
+            y = bit.kizaro(bit.kizaro(lanc_visszakever(sz, x), bit.es(allapot, m)), kf)
+        allapot = bit.kizaro(bit.forgat_balra(allapot, 23, ALLAPOT_SZEL), titkos)
+
+        # y visszaírása a lánc helyére (helyben, hogy a lista ne másolódjon)
+        p := kezdo
+        maradt := w
+        while maradt > 0
+            bi := p / 8
+            off := p % 8
+            k := math.min(8 - off, maradt)
+            tol := 8 - off - k
+            resz := bit.es(bit.jobbra(y, maradt - k), bit.maszk(k))
+            ki[bi] = bit.vagy(bit.es(ki[bi], bit.kizaro(0xFF, bit.balra(bit.maszk(k), tol))),
+                              bit.balra(resz, tol))
+            p = p + k
+            maradt = maradt - k
+
+        darab = darab + 1
+        legkisebb = math.min(legkisebb, w)
+        legnagyobb = math.max(legnagyobb, w)
+        gyak[w] = gyak[w] + 1
+        if len(elso) < 16
+            elso.push(w)
+
+    if darab == 0
+        legkisebb = 0
+    st := Statisztika(darab: darab, legkisebb: legkisebb, legnagyobb: legnagyobb,
+                      osszes_bit: n_bit, elso: elso, gyakorisag: gyak)
+    return MenetEredmeny(adat: ki, stat: st)
+
+# ── titkosítás / visszafejtés ────────────────────────────────────────────────
+
+pub fn titkosit_kulccsal(adat: [int], k: Kulcsok, so: [int]) -> Csomag
+    e1 := menet(adat, k.elore, true, true)
+    e2 := menet(e1.adat, k.hatra, false, true)
+    ki := seged.osszefuz(MAGIC, so)
+    ki = seged.osszefuz(ki, e2.adat)
+    ki = seged.osszefuz(ki, hmac(k.mac, ki))
+    return Csomag(bajtok: ki, elore: e1.stat, hatra: e2.stat)
+
+pub fn titkosit(adat: [int], jelszo: [int], so: [int]) -> Csomag
+    return titkosit_kulccsal(adat, kulcsok(jelszo, so), so)
+
+pub fn visszafejt(csomag: [int], jelszo: [int]) -> [int]!
+    if len(csomag) < FEJ_HOSSZ + MAC_HOSSZ or csomag.szelet(0, 4) != MAGIC
+        return hiba("ez nem BKV1 formátumú titkosított adat")
+    so := csomag.szelet(4, FEJ_HOSSZ)
+    k := kulcsok(jelszo, so)
+    torzs := csomag.szelet(0, len(csomag) - MAC_HOSSZ)
+    if hmac(k.mac, torzs) != csomag.szelet(len(csomag) - MAC_HOSSZ, len(csomag))
+        return hiba("a HMAC nem egyezik: hibás jelszó vagy sérült fájl")
+    titok := csomag.szelet(FEJ_HOSSZ, len(csomag) - MAC_HOSSZ)
+    e2 := menet(titok, k.hatra, false, false)
+    e1 := menet(e2.adat, k.elore, true, false)
+    return e1.adat

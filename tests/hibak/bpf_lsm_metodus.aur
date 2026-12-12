@@ -1,0 +1,8 @@
+# hiba: 5:15: a(z) 'bpf.Lsm' típusnak nincs 'foo' metódusa (van: arg(i) – a horog i. argumentuma, utvonal(i) – az i. argumentum (struct file *) útvonala)
+use bpf
+@bpf("lsm/file_permission")
+fn figyel(k: bpf.Lsm) -> int
+    a := k.foo(1)
+    return 0
+fn main()
+    x := 1

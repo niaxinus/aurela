@@ -1,0 +1,8 @@
+# hiba: 8:26: ez a függvény nem futtatható GPU-n: C-függvény vagy nyers mutató (6. sor)
+unsafe module main
+use gpu
+extern "C" fn labs(x: int) -> int
+fn f(x: int) -> int
+    return labs(x)
+fn main()
+    a := gpu.map([1, 2], f)

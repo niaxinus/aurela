@@ -1,0 +1,57 @@
+# Jelzések: várakozás (rendszer.jelzes), küldés, figyelmen kívül hagyás.
+use rendszer
+use ido
+
+async fn rossz_figyeles() -> int
+    return await rendszer.jelzes([rendszer.SIGKILL])
+
+test "jelzés önmagunknak"
+    t := rendszer.jelzes([rendszer.SIGUSR1])
+    try rendszer.jelzes_kuld(rendszer.pid(), rendszer.SIGUSR1)
+    assert await t == rendszer.SIGUSR1
+
+test "több figyelt jelzés közül az érkező"
+    t := rendszer.jelzes([rendszer.SIGUSR1, rendszer.SIGHUP])
+    try rendszer.jelzes_kuld(rendszer.pid(), rendszer.SIGHUP)
+    assert await t == 1
+    assert rendszer.jelzes_neve(await t) == "SIGHUP"
+
+test "várakozó nélkül a jelzés függőben marad"
+    t := rendszer.jelzes([rendszer.SIGUSR2])
+    try rendszer.jelzes_kuld(rendszer.pid(), rendszer.SIGUSR2)
+    await t
+    # most nincs váró: a következő rendszer.jelzes azonnal megkapja
+    try rendszer.jelzes_kuld(rendszer.pid(), rendszer.SIGUSR2)
+    await ido.var(50)
+    assert await rendszer.jelzes([rendszer.SIGUSR2]) == 12
+
+test "a jelzésre várás nem holtpont"
+    ido.utana(100) =>
+        rendszer.jelzes_kuld(rendszer.pid(), rendszer.SIGTERM) else => 0
+    assert await rendszer.jelzes([rendszer.SIGTERM]) == 15
+
+test "gyermekfolyamat leállítása jelzéssel"
+    p := try rendszer.indit("sleep", ["5"])
+    assert rendszer.fut(p)
+    try rendszer.jelzes_kuld(p, rendszer.SIGTERM)
+    await ido.var(100)
+    assert not rendszer.fut(p)
+
+test "figyelmen kívül hagyott jelzés"
+    try rendszer.jelzes_figyelmen_kivul(rendszer.SIGUSR1)
+    try rendszer.jelzes_kuld(rendszer.pid(), rendszer.SIGUSR1)
+    await ido.var(20)
+    assert true
+
+test "hibák"
+    e := ""
+    rendszer.jelzes_kuld(0, rendszer.SIGTERM) else h =>
+        e = h
+    assert e.kezdodik("a jelzés címzettje pozitív folyamatazonosító")
+    rendszer.jelzes_kuld(999999999, rendszer.SIGTERM) else h =>
+        e = h
+    assert e == "nem küldhető jelzés a(z) 999999999 folyamatnak (nincs ilyen folyamat)"
+    await rendszer.vedett(rossz_figyeles()) else h =>
+        e = h
+    assert e.tartalmaz("a(z) 9 nem figyelhető jelzés")
+    assert rendszer.jelzes_neve(64) == "jelzés 64"

@@ -1,0 +1,269 @@
+module main
+use io (print)
+use fajl
+use math
+use rendszer
+use beallitas
+use protokoll
+use jellemzok
+use tanulo
+use halo
+use dontes
+
+# tickrobot – online tanuló tickscalper MI.
+# A standard bemenetén kapja az EA üzeneteit, a standard kimenetére írja a parancsait.
+# Az indit.sh köti a kettőt a DLL TCP-szerveréhez (bash /dev/tcp, stdbuf -oL).
+# A kimenetre csak protokollsor kerülhet; a napló LOG sorként az EA naplójába megy.
+
+b := beallitas.ALAP
+
+szimbolum := ""                # üres: még nem jött HELLO
+pont := 0.00001
+minlot := 0.01
+lotstep := 0.01
+maxlot := 100.0
+
+utolso_ms := 0                 # az utolsó tick ideje (time_msc)
+spread := 0.0                  # pontban
+kov_minta_ms := 0
+p := 0.5                       # a legutóbbi jóslat: P(előbb +L, mint -L)
+utolso_ok := "nincs még jóslat"
+
+poz_ticket := 0
+poz_irany := 0
+poz_kezdet_ms := 0             # 0: még nem ismert (a következő tick ideje lesz)
+nyitas_kerve_ms := -1          # nyitási parancs ment ki, a POS még nem jött meg
+zaras_kerve_ms := -1
+utolso_belepes_ms := -1000000000
+
+kotesek := 0
+nyero := 0
+eredmeny := 0.0
+
+kov_allapot_ms := 0
+kov_mentes_ms := 0
+
+fn kuld(s: string)
+    print(s)
+
+fn naplo(s: string)
+    print(protokoll.naplo(s))
+
+fn tizedes(x: float, jegy: int) -> string
+    szorzo := 1
+    for i in 0..jegy
+        szorzo = szorzo * 10
+    n := int(math.kerekit(math.abs(x) * float(szorzo)))
+    s := string(n / szorzo)
+    if jegy > 0
+        f := string(n % szorzo)
+        while len(f) < jegy
+            f = "0" + f
+        s = s + "." + f
+    if x < 0.0 and n != 0
+        s = "-" + s
+    return s
+
+fn szazalek(x: float) -> string
+    return tizedes(x * 100.0, 1) + "%"
+
+fn modell_ut() -> string
+    return b.modell_mappa + "/modell_" + szimbolum + ".txt"
+
+# A lot a bróker lépésközére és határaira igazítva.
+fn lot_igazit(lot: float) -> float
+    l := lot
+    if lotstep > 0.0
+        l = math.lefele(lot / lotstep + 0.000001) * lotstep
+    return math.max(minlot, math.min(maxlot, l))
+
+async fn betolt(h: protokoll.Hello)
+    szimbolum = h.szimbolum
+    pont = h.pont
+    minlot = h.minlot
+    lotstep = h.lotstep
+    maxlot = h.maxlot
+    await rendszer.kimenet("mkdir", ["-p", b.modell_mappa]) else e => naplo("a modellmappa nem hozható létre: " + e)
+    ut := modell_ut()
+    modell := halo.uj(jellemzok.DB, b.rejtett)
+    tanult := 0
+    if fajl.letezik(ut)
+        s := await fajl.olvas(ut) else e => ""
+        bt := halo.szovegbol(s) else e =>
+            naplo("a mentett modell hibás (" + e + "), újat kezdek")
+            halo.Betoltott(modell: modell, tanult: 0)
+        if bt.modell.n == jellemzok.DB and bt.modell.r == b.rejtett
+            modell = bt.modell
+            tanult = bt.tanult
+            naplo("modell betöltve: " + ut + " (" + string(tanult) + " tanult minta)")
+        elif bt.tanult > 0
+            naplo("a mentett modell mérete eltér (rejtett: " + string(bt.modell.r) + "), újat kezdek")
+    else
+        naplo("új modell: " + ut)
+    tanulo.beallit(b, pont, modell, tanult)
+    jellemzok.beallit(pont, b.cimke_pont)
+    utolso_ms = 0
+    kov_minta_ms = 0
+    kov_allapot_ms = 0
+    kov_mentes_ms = 0
+    poz_kezdet_ms = 0
+    nyitas_kerve_ms = -1
+    zaras_kerve_ms = -1
+
+async fn ment()
+    if szimbolum == ""
+        return
+    await fajl.ir(modell_ut(), halo.szovegge(tanulo.aktualis(), tanulo.tanult_db())) else e =>
+        naplo("a modell mentése nem sikerült: " + e)
+
+fn mentes_esedekes() -> bool
+    if szimbolum == "" or utolso_ms < kov_mentes_ms
+        return false
+    if kov_mentes_ms == 0
+        kov_mentes_ms = utolso_ms + b.mentes_ms
+        return false
+    kov_mentes_ms = utolso_ms + b.mentes_ms
+    return true
+
+fn allapot()
+    poz := "nincs pozíció"
+    if poz_irany > 0
+        poz = "VÉTEL #" + string(poz_ticket)
+    elif poz_irany < 0
+        poz = "ELADÁS #" + string(poz_ticket)
+    naplo("tanult " + string(tanulo.tanult_db()) + ", p=" + tizedes(p, 3) + ", spread "
+          + tizedes(spread, 1) + " | virtuális kötések: " + string(tanulo.virt_db()) + " db, átlag "
+          + tizedes(tanulo.virt_atlag(), 1) + " pont, nyerő " + szazalek(tanulo.virt_nyero_arany())
+          + " | " + utolso_ok + " | " + poz + " | éles kötések " + string(kotesek) + " (" + string(nyero)
+          + " nyerő), eredmény " + tizedes(eredmeny, 2))
+
+fn irany_nev(irany: int) -> string
+    if irany > 0
+        return "VÉTEL"
+    return "ELADÁS"
+
+fn dont(t: protokoll.Tick)
+    ms := t.ms
+    # A virtuális kötésre ugyanaz a kilépési szabály vonatkozik, mint az élesre.
+    vi := tanulo.virt_irany()
+    if vi != 0 and dontes.kilepes(b, vi, p, ms - tanulo.virt_ido()) != ""
+        tanulo.virt_zar(t.bid, t.ask)
+    d := dontes.belepes(b, p, spread, tanulo.tanult_db(), tanulo.virt_db(), tanulo.virt_atlag())
+    if d.jel != 0
+        tanulo.virt_nyit(d.jel, ms, t.bid, t.ask)
+    if poz_irany != 0
+        if zaras_kerve_ms >= 0 and ms - zaras_kerve_ms < 3000
+            return
+        ok := dontes.kilepes(b, poz_irany, p, ms - poz_kezdet_ms)
+        if ok != ""
+            kuld(protokoll.zaras(poz_ticket))
+            zaras_kerve_ms = ms
+            naplo("zárás #" + string(poz_ticket) + ": " + ok + " (p=" + tizedes(p, 3) + ")")
+        return
+    utolso_ok = d.ok + " (előny " + tizedes(d.elony, 1) + " pont)"
+    if nyitas_kerve_ms >= 0 and ms - nyitas_kerve_ms < 3000
+        return
+    nyitas_kerve_ms = -1
+    if ms - utolso_belepes_ms < b.varakozas_ms
+        return
+    if d.irany != 0
+        kuld(protokoll.nyitas(d.irany, lot_igazit(b.lot), beallitas.sl(b), beallitas.tp(b), ms))
+        nyitas_kerve_ms = ms
+        utolso_belepes_ms = ms
+        naplo(irany_nev(d.irany) + " jel: p=" + tizedes(p, 3) + ", várható előny " + tizedes(d.elony, 1)
+              + " pont, virtuális átlag " + tizedes(tanulo.virt_atlag(), 1) + " pont ("
+              + string(tanulo.virt_db()) + " kötés)")
+
+fn tick_kezel(t: protokoll.Tick)
+    if szimbolum == "" or t.ask <= 0.0 or t.bid <= 0.0
+        return
+    utolso_ms = t.ms
+    spread = (t.ask - t.bid) / pont
+    mid := (t.bid + t.ask) / 2.0
+    if poz_irany != 0 and poz_kezdet_ms == 0
+        poz_kezdet_ms = t.ms
+    jellemzok.hozzaad(t.ms, mid)
+    tanulo.frissit(t.ms, t.bid, t.ask)
+    if t.ms >= kov_minta_ms and jellemzok.kesz()
+        kov_minta_ms = t.ms + b.mintavetel_ms
+        x := jellemzok.szamol(t.ask - t.bid)
+        p = tanulo.josol(x)
+        tanulo.minta(t.ms, mid, x)
+        dont(t)
+    if t.ms >= kov_allapot_ms
+        if kov_allapot_ms > 0
+            allapot()
+        kov_allapot_ms = t.ms + 60000
+
+fn pozicio_kezel(pz: protokoll.Pozicio)
+    if pz.irany == 0 or pz.ticket == 0
+        poz_irany = 0
+        poz_ticket = 0
+        poz_kezdet_ms = 0
+        zaras_kerve_ms = -1
+        return
+    if pz.ticket != poz_ticket
+        poz_kezdet_ms = utolso_ms     # ha még nem jött tick: 0, a következő tick állítja be
+        zaras_kerve_ms = -1
+        if nyitas_kerve_ms < 0
+            naplo("meglévő pozíció átvéve: #" + string(pz.ticket))
+    poz_ticket = pz.ticket
+    poz_irany = pz.irany
+    nyitas_kerve_ms = -1
+
+fn deal_kezel(d: protokoll.Deal)
+    kotesek = kotesek + 1
+    if d.eredmeny > 0.0
+        nyero = nyero + 1
+    eredmeny = eredmeny + d.eredmeny
+    naplo("kötés lezárva #" + string(d.ticket) + ": " + tizedes(d.eredmeny, 2) + " | összesen "
+          + string(kotesek) + " kötés, " + string(nyero) + " nyerő, eredmény " + tizedes(eredmeny, 2))
+
+fn main()
+    be := beallitas.parancssorbol(io.argumentumok()) else e =>
+        if e == "sugo"
+            for s in beallitas.SUGO
+                print(s)
+            io.kilep(0)
+        print("hiba: " + e + " (súgó: --sugo)")
+        io.kilep(2)
+        return
+    b = be
+    while true
+        sor := await io.sor()
+        if sor == ""
+            break
+        s := sor.csere("\n", "")
+        pc := protokoll.parancs(s)
+        if pc == "TICK"
+            t := protokoll.tick(s) else e =>
+                naplo(e)
+                continue
+            tick_kezel(t)
+            if mentes_esedekes()
+                await ment()
+        elif pc == "POS"
+            pz := protokoll.pozicio(s) else e =>
+                naplo(e)
+                continue
+            pozicio_kezel(pz)
+        elif pc == "DEAL"
+            d := protokoll.deal(s) else e =>
+                naplo(e)
+                continue
+            deal_kezel(d)
+        elif pc == "PING"
+            kuld("PONG")
+        elif pc == "HELLO"
+            h := protokoll.hello(s) else e =>
+                naplo(e)
+                continue
+            await ment()
+            await betolt(h)
+            naplo("Aurela tickrobot kapcsolódva: " + h.szimbolum + ", L=" + tizedes(b.cimke_pont, 0)
+                  + " pont, horizont " + string(b.horizont_ms / 1000) + " mp, SL/TP "
+                  + string(beallitas.sl(b)) + "/" + string(beallitas.tp(b)) + " pont, lot "
+                  + string(lot_igazit(b.lot)))
+        elif pc != ""
+            naplo("ismeretlen üzenet: " + s)
+    await ment()

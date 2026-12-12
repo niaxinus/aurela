@@ -1,0 +1,77 @@
+# Logikai műveletek, elágazások, ciklusok.
+
+hivasok := 0
+
+fn megjelol(v: bool) -> bool
+    hivasok = hivasok + 1
+    return v
+
+fn besorol(x: int) -> string
+    if x < 0
+        return "negatív"
+    elif x == 0
+        return "nulla"
+    else
+        return "pozitív"
+
+test "and, or, not"
+    assert true and true
+    assert not (true and false)
+    assert true or false
+    assert not (false or false)
+    assert not false
+
+test "rövidzár"
+    hivasok = 0
+    a := false and megjelol(true)
+    b := true or megjelol(true)
+    assert hivasok == 0
+    c := true and megjelol(true)
+    assert hivasok == 1
+    assert not a
+    assert b
+    assert c
+
+test "if, elif, else"
+    assert besorol(-5) == "negatív"
+    assert besorol(0) == "nulla"
+    assert besorol(9) == "pozitív"
+
+test "while, break, continue"
+    i := 0
+    osszeg := 0
+    while true
+        i = i + 1
+        if i > 10
+            break
+        if i % 2 == 0
+            continue
+        osszeg = osszeg + i
+    assert osszeg == 25
+
+test "for tartomány"
+    osszeg := 0
+    for i in 0..5
+        osszeg = osszeg + i
+    assert osszeg == 10
+    db := 0
+    for i in 3..3
+        db = db + 1
+    assert db == 0
+
+test "for listán, indexszel"
+    xs := [10, 20, 30]
+    osszeg := 0
+    for i, x in xs
+        osszeg = osszeg + i * x
+    assert osszeg == 80
+
+test "testvérblokkban a név újra használható"
+    eredmeny := 0
+    if true
+        t := 1
+        eredmeny = eredmeny + t
+    if true
+        t := 2
+        eredmeny = eredmeny + t
+    assert eredmeny == 3

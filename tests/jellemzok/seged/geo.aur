@@ -1,0 +1,19 @@
+# Segédmodul a modulok tesztjéhez.
+pub const ORIGO_X = 0.0
+const BELSO = 7
+
+pub record Pont
+    x: float
+    y: float
+
+hivasok := 0
+
+pub fn hossz2(p: Pont) -> float
+    hivasok = hivasok + 1
+    return p.x * p.x + p.y * p.y
+
+pub fn hivasok_szama() -> int
+    return hivasok
+
+pub fn belso_dupla() -> int
+    return BELSO * 2

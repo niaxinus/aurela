@@ -1,0 +1,11 @@
+# hiba: 11:14: a(z) 'most' csak BPF-programban futhat (BPF-környezetet használ), natív kódból nem hívható
+use bpf
+fn most() -> int
+    return bpf.ido()
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    if most() > 0
+        return bpf.ATENGED
+    return bpf.ELDOB
+fn main()
+    x := most()

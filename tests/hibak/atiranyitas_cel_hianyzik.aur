@@ -1,0 +1,5 @@
+# hiba: 5:18: hiányzik az átirányítás célja (fájlnév)
+use io
+
+fn main()
+    io.print(1) >

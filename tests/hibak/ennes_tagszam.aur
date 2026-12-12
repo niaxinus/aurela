@@ -1,0 +1,5 @@
+# hiba: 5:5: az ennes 2 tagú, de 3 név áll a bal oldalon
+fn f() -> (int, int)
+    return (1, 2)
+fn main()
+    (a, b, c) := f()

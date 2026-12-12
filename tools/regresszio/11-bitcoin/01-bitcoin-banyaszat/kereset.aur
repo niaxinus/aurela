@@ -1,0 +1,120 @@
+module kereset
+use io (print)
+use rendszer
+use seged
+
+# Dolláros kereset: piaci adatok (árfolyam, hálózati hash-sebesség, díjak) lekérése curl-lel,
+# tartalékértékekkel, és a várható / tényleges kereset számítása.
+
+pub const JUTALOM_BTC = 3.125                 # blokkjutalom a 840 000-es felezéstől az 1 050 000-esig
+pub const BLOKK_MP = 600.0                     # átlagos blokkidő
+const TARTALEK_ARFOLYAM = 75000.0              # USD/BTC (2026. nov. körüli érték)
+const TARTALEK_HALO_HS = 9.6e20                # ~960 EH/s
+const TARTALEK_DIJ_BTC = 0.02                  # átlagos díj blokkonként
+const TARTALEK_MAGASSAG = 840000
+const TARTALEK_CSUCS = "0000000000000000000320283a032748cef8227873ff4872689bf23f1cda83a5"
+
+pub record Piac
+    arfolyam: float          # USD / BTC
+    arfolyam_forras: string
+    halo_hs: float           # a teljes hálózat hash-sebessége
+    halo_forras: string
+    dij_btc: float           # átlagos tranzakciós díj blokkonként
+    dij_forras: string
+    magassag: int            # a lánc csúcsának magassága
+    csucs: string            # a csúcs hash-e (kijelzési alak)
+    lanc_forras: string
+
+pub fn tartalek() -> Piac
+    return Piac(arfolyam: TARTALEK_ARFOLYAM, arfolyam_forras: "beépített tartalék",
+                halo_hs: TARTALEK_HALO_HS, halo_forras: "beépített tartalék",
+                dij_btc: TARTALEK_DIJ_BTC, dij_forras: "beépített tartalék",
+                magassag: TARTALEK_MAGASSAG, csucs: TARTALEK_CSUCS,
+                lanc_forras: "beépített tartalék (a 840 000-es felezési blokk)")
+
+async fn letolt(url: string) -> string!
+    return try await rendszer.kimenet("curl", ["-s", "-f", "-m", "6", url])
+
+# Egy szám a JSON-szövegből a "kulcs": után (idézőjeles számot is elfogad). Nem teljes JSON-parser.
+pub fn json_szam(s: string, kulcs: string) -> float!
+    k := s.keres("\"" + kulcs + "\":")
+    if k < 0
+        return hiba("nincs \"" + kulcs + "\" mező")
+    i := k + len(kulcs) + 3
+    while i < len(s) and (s[i] == " " or s[i] == "\"")
+        i = i + 1
+    szam := ""
+    while i < len(s) and "0123456789.eE+-".tartalmaz(s[i])
+        szam = szam + s[i]
+        i = i + 1
+    if szam == ""
+        return hiba("a \"" + kulcs + "\" mező nem szám")
+    return try szam.tort()
+
+# Piaci adatok: ami parancssorban meg van adva (> 0), azt használja; a többit a netről kéri,
+# és ha az nem megy, a beépített tartalékot veszi.
+pub async fn lekerdez(arfolyam_arg: float, halo_arg: float, offline: bool) -> Piac
+    p := tartalek()
+    if arfolyam_arg > 0.0
+        p.arfolyam = arfolyam_arg
+        p.arfolyam_forras = "parancssor (-a)"
+    if halo_arg > 0.0
+        p.halo_hs = halo_arg
+        p.halo_forras = "parancssor (-h)"
+    if offline
+        return p
+
+    if arfolyam_arg <= 0.0
+        s := await letolt("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd") else => ""
+        a := json_szam(s, "usd") else => 0.0
+        if a > 0.0
+            p.arfolyam = a
+            p.arfolyam_forras = "CoinGecko (élő)"
+    if halo_arg <= 0.0
+        s := await letolt("https://mempool.space/api/v1/mining/hashrate/3d") else => ""
+        h := json_szam(s, "currentHashrate") else => 0.0
+        if h > 0.0
+            p.halo_hs = h
+            p.halo_forras = "mempool.space (élő)"
+    s := await letolt("https://mempool.space/api/v1/mining/reward-stats/144") else => ""
+    dij := json_szam(s, "totalFee") else => 0.0
+    if dij > 0.0
+        p.dij_btc = dij / 144.0 / 100000000.0
+        p.dij_forras = "mempool.space, utolsó 144 blokk átlaga (élő)"
+    m := await letolt("https://mempool.space/api/blocks/tip/height") else => ""
+    cs := await letolt("https://mempool.space/api/blocks/tip/hash") else => ""
+    mag := m.levag().egesz() else => 0
+    if mag > 0 and len(cs.levag()) == 64
+        p.magassag = mag
+        p.csucs = cs.levag()
+        p.lanc_forras = "mempool.space, a lánc mostani csúcsa (élő)"
+    return p
+
+pub fn kiir_piac(p: Piac)
+    print("  BTC árfolyam:        " + seged.dollar(p.arfolyam) + "   [" + p.arfolyam_forras + "]")
+    print("  hálózati hash-seb.:  " + seged.si(p.halo_hs) + "H/s   [" + p.halo_forras + "]")
+    print("  blokkjutalom + díj:  " + seged.tizedes(JUTALOM_BTC, 3) + " + " + seged.tizedes(p.dij_btc, 4)
+          + " BTC = " + seged.dollar(blokk_usd(p)) + "   [" + p.dij_forras + "]")
+    print("  lánc csúcsa:         #" + seged.tagol(p.magassag) + "  " + p.csucs)
+    print("                       [" + p.lanc_forras + "]")
+
+# Egy megtalált blokk értéke dollárban.
+pub fn blokk_usd(p: Piac) -> float
+    return (JUTALOM_BTC + p.dij_btc) * p.arfolyam
+
+# Egy hash várható értéke dollárban a mainneten (a teljes hálózat 600 mp alatt blokkonként
+# halo_hs × 600 hash-t számol, és ezért egy blokknyi jutalmat kap).
+pub fn hash_usd(p: Piac) -> float
+    return blokk_usd(p) / (p.halo_hs * BLOKK_MP)
+
+# Várható kereset dollárban másodpercenként a megadott hash-sebességgel.
+pub fn usd_mp(p: Piac, sajat_hs: float) -> float
+    return sajat_hs * hash_usd(p)
+
+# Áramköltség dollárban másodpercenként.
+pub fn aram_usd_mp(watt: float, kwh_ar: float) -> float
+    return watt / 1000.0 * kwh_ar / 3600.0
+
+# Várható idő (mp) egy mainnet-blokkig ezzel a sebességgel, egyedül (solo).
+pub fn solo_mp(p: Piac, sajat_hs: float) -> float
+    return p.halo_hs * BLOKK_MP / sajat_hs

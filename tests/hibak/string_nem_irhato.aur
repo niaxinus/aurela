@@ -1,0 +1,4 @@
+# hiba: 4:6: a string nem módosítható; új szöveg: s.szelet(...) + ...
+fn main()
+    s := "abc"
+    s[0] = "x"

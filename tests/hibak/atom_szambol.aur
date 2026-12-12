@@ -1,0 +1,3 @@
+# hiba: 3:14: 'int' nem alakítható 'atom' típusúvá (csak string)
+fn main()
+    a := atom(5)

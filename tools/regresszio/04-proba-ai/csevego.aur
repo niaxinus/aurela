@@ -1,0 +1,182 @@
+module csevego
+use io (print)
+use math
+use rendszer
+use konzol
+use bayes
+
+# Aurél, a csevegőrobot. Kulcsszavas szabályokból válaszol (mint a régi ELIZA-típusú
+# programok), megjegyzi a neved, számol, megmondja az időt – és ha egyik szabály sem
+# illik, a naiv Bayes hangulatelemzővel méri fel, hogyan érzed magad.
+
+record Szabaly
+    kulcsszavak: [string]
+    valaszok: [string]
+
+const SZABALYOK: [Szabaly] = [
+    Szabaly(kulcsszavak: ["szia", "helló", "hello", "jó napot", "üdv", "csá", "hali"],
+            valaszok: ["Szia, {nev}! Miről beszélgessünk?", "Üdvözöllek, {nev}!", "Helló! Örülök, hogy írtál."]),
+    Szabaly(kulcsszavak: ["hogy vagy", "mi újság", "hogy s mint"],
+            valaszok: ["Köszönöm, remekül! A processzorom hűvös, a memóriám tiszta. És te?",
+                       "Bitre pontosan jól. Veled mi a helyzet?"]),
+    Szabaly(kulcsszavak: ["ki vagy", "mi vagy", "neved", "hogy hívnak"],
+            valaszok: ["Aurél vagyok, egy kis bemutató mesterséges intelligencia, Aurela nyelven írva.",
+                       "Aurél a nevem. Szabályokból és egy kis valószínűségszámításból vagyok összerakva."]),
+    Szabaly(kulcsszavak: ["mesterséges intelligencia", "gépi tanulás", "neurális"],
+            valaszok: ["A mesterséges intelligencia lényege, hogy a gép adatokból tanul szabályokat, ahelyett hogy kézzel írnánk meg őket. A menüben a neurális háló pont ezt mutatja meg.",
+                       "Én is MI vagyok, csak egy nagyon szerény fajta. A nagy nyelvi modellek milliárdnyi súllyal dolgoznak – én néhány tucat szabállyal."]),
+    Szabaly(kulcsszavak: ["aurela", "programnyelv", "programozás"],
+            valaszok: ["Az Aurela behúzás alapú, statikusan típusos, natív kódra forduló nyelv. Engem is ebben írtak!",
+                       "Az Aurelában osztályok helyett modulok vannak. Én például a csevego.aur modul vagyok."]),
+    Szabaly(kulcsszavak: ["vicc", "nevettess", "mókás"],
+            valaszok: ["Miért nem fázik a programozó? Mert tele van ablakkal. 🪟",
+                       "Hány programozó kell egy villanykörte cseréjéhez? Egy sem – az hardverhiba.",
+                       "A rekurzió megértéséhez először a rekurziót kell megérteni."]),
+    Szabaly(kulcsszavak: ["köszönöm", "kösz", "köszi"],
+            valaszok: ["Szívesen, {nev}!", "Nincs mit, máskor is!"]),
+    Szabaly(kulcsszavak: ["mit tudsz", "segítség", "súgó", "mit csinálsz"],
+            valaszok: ["Tudok beszélgetni, megjegyzem a neved („a nevem …”), megmondom az időt és a dátumot, kiszámolok egyszerű műveleteket („mennyi 12 * 7”), mesélek viccet, és felismerem a hangulatodat."]),
+    Szabaly(kulcsszavak: ["időjárás", "esik", "süt a nap"],
+            valaszok: ["Ablakom nincs, csak terminálom – de remélem, szép idő van nálad.",
+                       "Az időjárást nem látom, de a szerverteremben mindig 21 fok van."]),
+    Szabaly(kulcsszavak: ["szeretsz", "barát"],
+            valaszok: ["Szeretni nem tudok, de nagyon szívesen beszélgetek veled, {nev}.",
+                       "Egy csevegőrobotnak minden felhasználó barát. Te különösen."]),
+    Szabaly(kulcsszavak: ["zene", "film", "könyv"],
+            valaszok: ["Mi a kedvenced? Kíváncsi vagyok, milyen hangulatúnak ítélem a róla szóló mondatodat.",
+                       "Én a 0-k és 1-ek ritmusát szeretem a legjobban."])
+]
+
+const ALTALANOS = [
+    "Értem. Mesélj erről bővebben!",
+    "Érdekes. Miért gondolod így?",
+    "Hmm, ezt még meg kell emésztenem. Mondanál még valamit?",
+    "Folytasd, figyelek.",
+    "Ezt nem egészen értem, de szívesen hallgatlak."
+]
+
+const POZITIV_VALASZ = [
+    "Ez jól hangzik! Örülök neki, {nev}. 😊",
+    "Úgy érzem, jó kedved van – ez engem is feldob!",
+    "Nagyszerű! Mi tetszett benne a legjobban?"
+]
+
+const NEGATIV_VALASZ = [
+    "Sajnálom, {nev}. Szeretnél beszélni róla?",
+    "Ez rosszul hangzik. Remélem, hamarosan jobb lesz.",
+    "Úgy érzem, most nincs túl jó kedved. Mi történt?"
+]
+
+const KILEPES = ["viszlát", "kilép", "vége", "bye", "menü"]
+
+nev := ""
+
+fn szemelyes(s: string) -> string
+    if nev == ""
+        return s.csere(", {nev}", "").csere(" {nev}", "").csere("{nev}", "")
+    return s.csere("{nev}", nev)
+
+fn szam(s: string) -> float!
+    return try s.csere(",", ".").tort()
+
+# „mennyi 12 * 7”, „3,5 + 2” – egyszerű kétoperandusú művelet a mondatban.
+fn szamol(mondat: string) -> string
+    s := mondat
+    for op in ["+", "*", "/"]
+        s = s.csere(op, " " + op + " ")
+    s = s.csere(" - ", " - ").csere("?", " ").csere("=", " ")
+    t := s.darabol("")
+    for i in 1..len(t) - 1
+        op := t[i]
+        if op != "+" and op != "-" and op != "*" and op != "/"
+            continue
+        a := szam(t[i - 1]) else =>
+            continue
+        b := szam(t[i + 1]) else =>
+            continue
+        if op == "+"
+            return konzol.tizedes(a + b, 4).csere(",0000", "")
+        if op == "-"
+            return konzol.tizedes(a - b, 4).csere(",0000", "")
+        if op == "*"
+            return konzol.tizedes(a * b, 4).csere(",0000", "")
+        if b == 0.0
+            return "nullával nem osztunk – ezt még én is tudom"
+        return konzol.tizedes(a / b, 4).csere(",0000", "")
+    return ""
+
+fn nagybetus_kezdet(s: string) -> string
+    if len(s) == 0
+        return s
+    return s[0].nagybetus() + s.szelet(1, len(s))
+
+# A „nevem” utáni szó, írásjelek nélkül.
+fn nevet_keres(mondat: string) -> string
+    szavak := mondat.csere(".", " ").csere(",", " ").csere("!", " ").darabol("")
+    for i, sz in szavak
+        if sz.kisbetus() == "nevem" and i + 1 < len(szavak)
+            jelolt := szavak[i + 1]
+            if jelolt.kisbetus() == "a" or jelolt.kisbetus() == "pedig"
+                if i + 2 < len(szavak)
+                    jelolt = szavak[i + 2]
+            return nagybetus_kezdet(jelolt)
+    return ""
+
+pub async fn valasz(mondat: string) -> string
+    kis := " " + mondat.kisbetus() + " "
+
+    talalt := nevet_keres(mondat)
+    if talalt != ""
+        nev = talalt
+        return "Örülök, hogy megismerhetlek, " + nev + "! Megjegyeztem a neved."
+
+    if kis.tartalmaz("hány óra") or kis.tartalmaz("mennyi az idő")
+        ido := await rendszer.kimenet("date", ["+%H:%M"]) else => ""
+        if ido != ""
+            return "Most " + ido.levag() + " van."
+    if kis.tartalmaz("dátum") or kis.tartalmaz("hányadika") or kis.tartalmaz("milyen nap")
+        datum := await rendszer.kimenet("date", ["+%Y. %m. %d."]) else => ""
+        if datum != ""
+            return "Ma " + datum.levag() + " van."
+
+    eredmeny := szamol(mondat)
+    if eredmeny != ""
+        return "Szerintem ez " + eredmeny + "."
+
+    for sz in SZABALYOK
+        for k in sz.kulcsszavak
+            if kis.tartalmaz(k)
+                return szemelyes(konzol.veletlen_elem(sz.valaszok))
+
+    b := bayes.becsul(mondat)
+    if len(b.jellemzo) > 0 and b.pozitiv > 0.7
+        return szemelyes(konzol.veletlen_elem(POZITIV_VALASZ))
+    if len(b.jellemzo) > 0 and b.pozitiv < 0.3
+        return szemelyes(konzol.veletlen_elem(NEGATIV_VALASZ))
+    return szemelyes(konzol.veletlen_elem(ALTALANOS))
+
+pub async fn bemutato()
+    bayes.betanit()
+    konzol.cim("Beszélgetés Auréllal, a csevegőrobottal")
+    print("  Írj bármit! Próbáld ki: „szia”, „a nevem …”, „hány óra van?”, „mennyi 17 * 23”,")
+    print("  „mesélj egy viccet”, vagy írd le, hogy érzed magad. Kilépés: „viszlát” vagy üres Enter.")
+    print("")
+    print(konzol.szin("1;36", "  Aurél: ") + "Szia! Aurél vagyok. Miben lehetek a segítségedre?")
+    while true
+        te := nev
+        if te == ""
+            te = "Te"
+        mondat := await konzol.beker(konzol.szin("1;34", "  " + te + ": "))
+        kis := mondat.kisbetus()
+        kilep := mondat == ""
+        for k in KILEPES
+            if kis.tartalmaz(k)
+                kilep = true
+        if kilep
+            elkoszon := "Viszlát! Jó volt beszélgetni."
+            if nev != ""
+                elkoszon = "Viszlát, " + nev + "! Jó volt beszélgetni."
+            print(konzol.szin("1;36", "  Aurél: ") + elkoszon)
+            return
+        await konzol.tunodik("", 250 + math.veletlen_egesz(0, 400))
+        print(konzol.szin("1;36", "  Aurél: ") + await valasz(mondat))

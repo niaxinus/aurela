@@ -1,0 +1,4 @@
+# hiba: 4:26: típushiba: 'int' várt, de 'float' van (használd: int(x))
+use gpu
+fn main()
+    a := gpu.reduce([1], 0.0, (p, q) => p + q)

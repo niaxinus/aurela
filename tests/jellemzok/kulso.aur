@@ -1,0 +1,27 @@
+# Külső (C) függvények egy unsafe module biztonságos felületén át.
+use seged.libc
+
+test "számok és szövegek"
+    assert libc.hossz("árvíz") == 7
+    assert libc.abszolut(-5) == 5
+    assert libc.abszolut_int(-9000000000) == 9000000000
+    assert libc.tizedes("2.5") == 2.5
+    assert libc.gyok(16.0) == 4.0
+    assert libc.nagybetus("alma fa") == "ALMA FA"
+    assert libc.szam("12345") == 12345
+    assert libc.szamjegy("7")
+    assert not libc.szamjegy("x")
+
+test "C-mutató: környezeti változó"
+    h := try libc.kornyezet("HOME")
+    assert len(h) > 0
+    uzenet := ""
+    libc.kornyezet("AURELA_NINCS_ILYEN") else e =>
+        uzenet = e
+    assert uzenet == "nincs ilyen változó: AURELA_NINCS_ILYEN"
+
+test "bájtsor és C-puffer"
+    assert libc.egyezik(bajtok("abc"), bajtok("abc"))
+    assert not libc.egyezik(bajtok("abc"), bajtok("abd"))
+    assert libc.puffer() == bajtok([4, 3, 2, 1, 255])
+    assert libc.null_szovege() == "mutato(null)"

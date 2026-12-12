@@ -1,0 +1,26 @@
+# Modulonkénti állapotzár: minden modul modulváltozóit a saját zárja védi; a párhuzamos
+# feladatok növelései nem vesznek el, a modulok közti hívás és a visszahívás nem okoz holtpontot.
+use ido
+use seged.szamlalo
+
+helyi := 0
+
+fn helyi_novel()
+    helyi = helyi + 1
+
+async fn munkas(db: int)
+    for i in 0..db
+        szamlalo.novel()
+        helyi_novel()
+        szamlalo.novel_es_hiv(helyi_novel)
+        if i % 50 == 0
+            await ido.var(0)
+
+test "párhuzamos növelés két modulban, visszahívással"
+    feladatok: [Task] = []
+    for k in 0..8
+        feladatok.push(munkas(500))
+    for f in feladatok
+        await f
+    assert szamlalo.erteke() == 8000
+    assert helyi == 8000

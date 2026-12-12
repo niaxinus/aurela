@@ -1,0 +1,38 @@
+# packed record: kötött elrendezésű rekord fix szélességű mezőkkel, hálózati (nagy végű)
+# bájtsorrendben; ugyanez a leírás olvas a natív kódban bájtsorból és a BPF-ben csomagból.
+packed record Fej
+    tipus: u8
+    hossz: u16
+    elojeles: i16
+    cim: u32
+    kicsi: i8
+    nagy: u64
+
+test "méret és olvasás"
+    assert Fej.meret() == 18
+    adat := bajtok([7, 0x01, 0x02, 0xFF, 0xFE, 0xC0, 0xA8, 0x00, 0x01, 0x80, 0, 0, 0, 0, 0, 0, 1, 0])
+    f := try Fej.olvas(adat, 0)
+    assert f.tipus == 7
+    assert f.hossz == 0x0102
+    assert f.elojeles == -2
+    assert f.cim == 0xC0A80001
+    assert f.kicsi == -128
+    assert f.nagy == 256
+
+test "eltolással és határellenőrzéssel"
+    adat := bajtok(20)
+    adat[2] = 9
+    f := try Fej.olvas(adat, 2)
+    assert f.tipus == 9
+    uz := ""
+    Fej.olvas(adat, 3) else e =>
+        uz = e
+    assert uz.tartalmaz("nem fér el")
+    Fej.olvas(adat, -1) else e =>
+        uz = "negatív"
+    assert uz == "negatív"
+
+test "közönséges rekordként is használható"
+    f := Fej(tipus: 1, hossz: 2, elojeles: -3, cim: 4, kicsi: 5, nagy: 6)
+    assert f.hossz + 1 == 3
+    assert string(f.elojeles) == "-3"

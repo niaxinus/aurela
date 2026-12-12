@@ -1,0 +1,78 @@
+module kesztetes
+use fajl
+
+# A parancssor előtti kérdés (prompt): felhasználó@gép, könyvtár, git-ág, hibakód, időtartam.
+# A színkódokat \001 és \002 közé tesszük, hogy a readline helyesen számolja a sor hosszát.
+
+pub record Jelek
+    esc: string    # ESC karakter
+    be: string     # \001 – nem nyomtatható rész kezdete
+    ki: string     # \002 – vége
+
+fn szin(j: Jelek, kod: string, s: string) -> string
+    if j.esc == ""
+        return s
+    return j.be + j.esc + "[" + kod + "m" + j.ki + s + j.be + j.esc + "[0m" + j.ki
+
+# A könyvtár ~-vel, fish módjára rövidítve: ~/working-folder/projekt -> ~/w/projekt
+pub fn rovid_ut(cwd: string, home: string) -> string
+    ut := cwd
+    if home != "" and home != "/"
+        if cwd == home
+            return "~"
+        if cwd.kezdodik(home + "/")
+            ut = "~" + cwd.szelet(len(home), len(cwd))
+    reszek := ut.darabol("/")
+    for i in 0..len(reszek) - 1
+        r := reszek[i]
+        if len(r) > 1 and r != "~"
+            if r.kezdodik(".") and len(r) > 2
+                reszek[i] = r.szelet(0, 2)
+            else
+                reszek[i] = r[0]
+    return reszek.osszefuz("/")
+
+# Az aktuális git-ág (vagy rövid hash), ha a könyvtár egy tárolóban van; különben "".
+pub async fn git_ag(cwd: string) -> string
+    reszek := cwd.darabol("/")
+    k := len(reszek)
+    while k >= 1
+        d := reszek.szelet(0, k).osszefuz("/")
+        head := d + "/.git/HEAD"
+        if fajl.letezik(head)
+            tartalom := await fajl.olvas(head) else => ""
+            t := tartalom.levag()
+            if t.kezdodik("ref: refs/heads/")
+                return t.szelet(16, len(t))
+            if len(t) >= 7
+                return t.szelet(0, 7)
+            return ""
+        k = k - 1
+    return ""
+
+fn idotartam(ms: int) -> string
+    if ms < 60000
+        tized := (ms % 1000) / 100
+        return string(ms / 1000) + "," + string(tized) + " mp"
+    perc := ms / 60000
+    mp := (ms % 60000) / 1000
+    return string(perc) + " p " + string(mp) + " mp"
+
+pub async fn keszit(j: Jelek, felh: string, gepnev: string, home: string, cwd: string, rc: int, eltelt: int) -> string
+    s := szin(j, "1;32", felh + "@" + gepnev) + " " + szin(j, "1;34", rovid_ut(cwd, home))
+    ag := await git_ag(cwd)
+    if ag != ""
+        s = s + " " + szin(j, "35", "(" + ag + ")")
+    if eltelt >= 2000
+        s = s + " " + szin(j, "33", "⏱ " + idotartam(eltelt))
+    jel := "❯"
+    if felh == "root"
+        jel = "#"
+    if rc != 0
+        s = s + " " + szin(j, "1;31", "✗" + string(rc)) + " " + szin(j, "1;31", jel)
+    else
+        s = s + " " + szin(j, "1;32", jel)
+    return s + " "
+
+pub fn folytatas(j: Jelek) -> string
+    return szin(j, "2", "…") + " "

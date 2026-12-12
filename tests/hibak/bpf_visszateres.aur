@@ -1,0 +1,7 @@
+# hiba: 4:1: a BPF-program visszatérési típusa int (XDP-nél a döntés: bpf.ATENGED, bpf.ELDOB …)
+use bpf
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> bool
+    return true
+fn main()
+    x := 1

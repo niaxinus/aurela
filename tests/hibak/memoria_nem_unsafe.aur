@@ -1,0 +1,4 @@
+# hiba: 2:1: a memoria modul (nyers memória) csak unsafe module-ban használható
+use memoria
+fn main()
+    return

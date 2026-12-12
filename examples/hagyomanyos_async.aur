@@ -1,0 +1,50 @@
+# Hagyományos (C++-szerű) aszinkron végrehajtás (3.5): std::async / std::future mintára.
+# A meglévő async fn / await mellett: bármely sima függvény feladatként indítható, és a
+# get() bárhol – sima függvényben is – megvárja az eredményt.
+module main
+use io (print)
+use ido
+
+fn fib(n: int) -> int
+    if n < 2
+        return n
+    return fib(n - 1) + fib(n - 2)
+
+fn lassu_osszeg(a: int, b: int) -> int
+    ido.var(50).wait()
+    return a + b
+
+# sima függvény, amely párhuzamosan számol, és blokkolva vár
+fn parhuzamos_fib(ns: [int]) -> [int]
+    feladatok: [Task[int]] = []
+    for n in ns
+        feladatok.push(async(fib, n))     # std::async(std::launch::async, fib, n)
+    eredmeny: [int] = []
+    for t in feladatok
+        eredmeny.push(t.get())            # future.get()
+    return eredmeny
+
+fn kiir(s: string)
+    print(s)
+
+fn main()
+    print(parhuzamos_fib([25, 26, 27, 28]))
+
+    # lusta indítás: csak az első várakozáskor fut le (std::launch::deferred)
+    h := async(:halasztott, lassu_osszeg, 2, 3)
+    print(h.kesz())
+    print(h.get())
+
+    # időkorlátos várakozás (future.wait_for)
+    t := async(lassu_osszeg, 10, 20)
+    print(t.wait_for(1))
+    print(t.wait_for(5000))
+    t.wait()
+    print(t.get())
+
+    # lambda is indítható; await ugyanúgy használható rá
+    k := async(x => x * x, 12)
+    print(await k)
+
+    # a meg nem várt halasztott feladat nem fut le (és nem marad utána szivárgás)
+    soha := async(:halasztott, kiir, $"ez nem jelenik meg: {k.get()}")

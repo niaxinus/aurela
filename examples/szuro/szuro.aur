@@ -1,0 +1,76 @@
+# XDP-szűrő: a kernelben fut, a hálózati kártyáról érkező minden csomagra. A tiltott forráscímű
+# IPv4-csomagokat eldobja, és címenként számolja őket. A `tiltott` szótár BPF-map: a kernelbeli
+# program és a vezérlő (natív kód, lásd main.aur) ugyanazt az adatot látja.
+module szuro
+use bpf
+
+# Ethernet-fejléc (14 bájt): a MAC-címek 4 + 2 bájtos darabokban
+pub packed record Ethernet
+    cel_eleje: u32
+    cel_vege: u16
+    forras_eleje: u32
+    forras_vege: u16
+    tipus: u16
+
+# IPv4-fejléc (az opciók nélküli 20 bájt)
+pub packed record Ipv4Fej
+    verzio_ihl: u8
+    tos: u8
+    hossz: u16
+    azonosito: u16
+    toredek: u16
+    ttl: u8
+    protokoll: u8
+    ellenorzo: u16
+    forras: u32
+    cel: u32
+
+const IPV4 = 0x0800
+
+# forráscím → eldobott csomagok száma
+tiltott: {u32: u64} = {}
+
+@bpf("xdp")
+pub fn szur(cs: bpf.Xdp) -> int
+    eth := Ethernet.olvas(cs, 0) else =>
+        return bpf.ATENGED
+    if int(eth.tipus) != IPV4
+        return bpf.ATENGED
+    ip := Ipv4Fej.olvas(cs, Ethernet.meret()) else =>
+        return bpf.ATENGED              # csonka csomag
+    if tiltott.van(ip.forras)
+        tiltott[ip.forras] = tiltott[ip.forras] + 1
+        return bpf.ELDOB
+    return bpf.ATENGED
+
+# ---- a vezérlő oldala (natív kód; ugyanazok a nevek, a fordító rendszerhívást generál) ----
+
+pub fn tilt(c: u32)
+    if not tiltott.van(c)
+        tiltott[c] = 0
+
+pub fn felold(c: u32)
+    tiltott.torol(c)
+
+pub fn eldobva(c: u32) -> u64
+    return tiltott[c]
+
+pub fn tiltottak() -> [u32]
+    return tiltott.kulcsok()
+
+# "203.0.113.7" → u32 (hálózati sorrendben értelmezve, ahogy a fejlécben áll)
+pub fn cimbol(s: string) -> u32!
+    reszek := s.darabol(".")
+    if len(reszek) != 4
+        return hiba("nem IPv4-cím: " + s)
+    ertek := 0
+    for r in reszek
+        n := try r.egesz()
+        if n < 0 or n > 255
+            return hiba("nem IPv4-cím: " + s)
+        ertek = ertek * 256 + n
+    return u32(ertek)
+
+pub fn cim_szoveg(c: u32) -> string
+    x := int(c)
+    return $"{x / 16777216}.{x / 65536 % 256}.{x / 256 % 256}.{x % 256}"

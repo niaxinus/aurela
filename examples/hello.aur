@@ -1,0 +1,5 @@
+module main
+use io
+
+fn main()
+    io.print("Szia, Aurela!")

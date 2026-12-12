@@ -1,0 +1,11 @@
+# hiba: 9:12: a try nem adhat tovább 'A' hibát egy 'B' hibát adó függvényből; alakítsd át: … else e => return hiba(…)
+enum A
+    X
+enum B
+    Y
+fn f() -> int!A
+    return hiba(A.X)
+fn g() -> int!B
+    return try f()
+fn main()
+    return

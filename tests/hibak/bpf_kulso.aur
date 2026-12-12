@@ -1,0 +1,10 @@
+# hiba: 7:14: a(z) 'szur' BPF-programban nem használható: C-függvény vagy nyers mutató
+unsafe module main
+use bpf
+extern "C" fn labs(x: int) -> int
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    n := labs(1)
+    return bpf.ATENGED
+fn main()
+    x := 1

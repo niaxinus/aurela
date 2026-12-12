@@ -1,0 +1,13 @@
+# Modulorientált állapot: a 'szam' kívülről nem látszik,
+# csak a pub függvényeken keresztül változtatható.
+pub const MAX = 1000
+
+szam := 0
+
+pub fn novel() -> int
+    if szam < MAX
+        szam = szam + 1
+    return szam
+
+pub fn nullaz()
+    szam = 0

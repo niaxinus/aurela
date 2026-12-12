@@ -1,0 +1,3 @@
+# hiba: 3:10: lezáratlan szövegliterál
+fn main()
+    s := "abc

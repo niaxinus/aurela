@@ -1,0 +1,96 @@
+module eszperanto
+
+# Eszperantó szövegsegédek: x-írás, összehasonlítás, nyelvtani tipp egy szóhoz.
+
+# x-írás → ékezetes betűk (cx → ĉ, ... ux → ŭ), kis- és nagybetűvel is.
+pub fn xbol(s: string) -> string
+    t := s
+    t = t.csere("cx", "ĉ").csere("Cx", "Ĉ").csere("CX", "Ĉ")
+    t = t.csere("gx", "ĝ").csere("Gx", "Ĝ").csere("GX", "Ĝ")
+    t = t.csere("hx", "ĥ").csere("Hx", "Ĥ").csere("HX", "Ĥ")
+    t = t.csere("jx", "ĵ").csere("Jx", "Ĵ").csere("JX", "Ĵ")
+    t = t.csere("sx", "ŝ").csere("Sx", "Ŝ").csere("SX", "Ŝ")
+    t = t.csere("ux", "ŭ").csere("Ux", "Ŭ").csere("UX", "Ŭ")
+    return t
+
+const IRASJELEK = ".,!?;:–—-\"'()«»„”…"
+
+# Összehasonlításhoz: kisbetű, x-írás feloldva, írásjelek és felesleges szóközök nélkül.
+pub fn normal(s: string) -> string
+    t := xbol(s).kisbetus()
+    for ch in IRASJELEK
+        t = t.csere(ch, " ")
+    return t.darabol("").osszefuz(" ")
+
+# A cél szavainak hány százaléka szerepel a válaszban (0..100).
+pub fn egyezes(valasz: string, cel: string) -> int
+    v := normal(valasz).darabol("")
+    c := normal(cel).darabol("")
+    if len(c) == 0
+        return 0
+    talalt := 0
+    for sz in c
+        if v.tartalmaz(sz)
+            talalt = talalt + 1
+    return talalt * 100 / len(c)
+
+# A célmondat szavai, a válaszból hiányzók kiemelve [szögletes zárójelben].
+pub fn hianyzok(valasz: string, cel: string) -> [string]
+    v := normal(valasz).darabol("")
+    ki: [string] = []
+    for sz in cel.darabol("")
+        if not v.tartalmaz(normal(sz))
+            ki.push(sz)
+    return ki
+
+fn to(s: string, levag: int) -> string
+    return s.szelet(0, len(s) - levag)
+
+# Rövid nyelvtani magyarázat a kártya hátoldalára, a szó végződése és képzői alapján.
+pub fn tipp(eo: string, szofaj: string, tema: string) -> [string]
+    ki: [string] = []
+    if eo.tartalmaz(" ") or len(eo) < 2
+        return ki
+    if tema == "tabellaszavak"
+        ki.push("Tabellaszó: ki- kérdő, ti- mutató, i- határozatlan, ĉi- minden, neni- tagadó (lásd: Nyelvtan).")
+        return ki
+    if szofaj == "ige" and eo.vegzodik("i")
+        t := to(eo, 1)
+        ki.push("-i: főnévi igenév.  Jelen: mi " + t + "as · múlt: " + t + "is · jövő: " + t + "os · felszólító: " + t + "u!")
+        if eo.vegzodik("iĝi")
+            ki.push("-iĝ-: tárgyatlan (valamivé válik / magától történik), nem kaphat tárgyat.")
+        elif eo.vegzodik("igi")
+            ki.push("-ig-: valamivé tesz (tárgyas).")
+        if eo.kezdodik("re") and len(eo) > 5
+            ki.push("re-: újra, vissza.")
+    elif szofaj == "főnév" and eo.vegzodik("oj")
+        ki.push("-oj: többes számú főnév.  Tárgyeset: " + eo + "n")
+        if eo.kezdodik("ge")
+            ki.push("ge-: mindkét nem együtt (pl. gepatroj = szülők).")
+    elif szofaj == "főnév" and eo.vegzodik("o")
+        t := to(eo, 1)
+        ki.push("-o: főnév.  Többes: " + eo + "j · tárgyeset: " + eo + "n · többes tárgy: " + eo + "jn")
+        if eo.vegzodik("ino") and len(eo) > 4
+            ki.push("-in-: nőnemű alak (pl. frato → fratino).")
+        elif eo.vegzodik("ejo")
+            ki.push("-ej-: hely (pl. lerni → lernejo = iskola).")
+        elif eo.vegzodik("isto")
+            ki.push("-ist-: foglalkozás (pl. kuracisto = orvos).")
+        elif eo.vegzodik("ilo")
+            ki.push("-il-: eszköz (pl. tranĉi → tranĉilo = kés).")
+        elif eo.vegzodik("aro")
+            ki.push("-ar-: gyűjtemény (pl. arbo → arbaro = erdő).")
+        if t != "" and t.kisbetus() == t
+            ki.push("Melléknév belőle: " + t + "a")
+    elif szofaj == "melléknév" and eo.vegzodik("a")
+        t := to(eo, 1)
+        ki.push("-a: melléknév.  Többes: " + eo + "j · tárgyeset: " + eo + "n · határozószó: " + t + "e")
+        if eo.kezdodik("mal") and len(eo) > 5
+            ki.push("mal-: ellentét → " + eo.szelet(3, len(eo)))
+    elif szofaj == "határozószó" and eo.vegzodik("en")
+        ki.push("-en: irányt jelöl (hová?), pl. hejmen = haza.")
+    elif szofaj == "határozószó" and eo.vegzodik("e") and len(eo) > 3
+        ki.push("-e: határozószó.  Melléknévi alak: " + to(eo, 1) + "a")
+    elif szofaj == "elöljáró"
+        ki.push("Elöljárószó: utána alanyeset áll (irány jelölésekor -n is lehet).")
+    return ki

@@ -1,0 +1,81 @@
+module adat_mondatok
+
+# Vizsgahelyzetekhez illő mondatok (a szavak példamondatain felül).
+# Egy sor: eszperantó|magyar|téma
+
+pub const MONDATOK: [string] = [
+    # Bemutatkozás
+    "Permesu, ke mi prezentu min.|Engedje meg, hogy bemutatkozzam.|bemutatkozás",
+    "Mi estas tridekjara kaj laboras kiel instruistino.|Harmincéves vagyok, tanárnőként dolgozom.|bemutatkozás",
+    "Mi lernas Esperanton, ĉar mi volas konatiĝi kun homoj el la tuta mondo.|Azért tanulok eszperantóul, mert az egész világból szeretnék emberekkel megismerkedni.|bemutatkozás",
+    "De kie vi venas? – Mi venas el Hungario, el la urbo Győr.|Honnan jössz? – Magyarországról, Győr városából.|bemutatkozás",
+    "Mi parolas la anglan kaj iomete la germanan.|Beszélek angolul és egy kicsit németül.|bemutatkozás",
+    "Ĉu vi povus ripeti tion, mi petas?|Meg tudná ismételni, kérem?|bemutatkozás",
+    "Mi ne komprenis la lastan vorton.|Nem értettem az utolsó szót.|bemutatkozás",
+    # Család
+    "Mia familio konsistas el kvar personoj.|A családom négy főből áll.|család",
+    "Mia frato estas du jarojn pli aĝa ol mi.|A bátyám két évvel idősebb nálam.|család",
+    "Niaj infanoj iras al la sama lernejo.|A gyerekeink ugyanabba az iskolába járnak.|család",
+    "Dimanĉe la tuta familio tagmanĝas kune.|Vasárnap az egész család együtt ebédel.|család",
+    # Lakás
+    "Nia loĝejo troviĝas en la kvara etaĝo de granda domo.|A lakásunk egy nagy ház negyedik emeletén található.|lakás",
+    "En la salono estas sofo, televidilo kaj du foteloj.|A nappaliban van egy kanapé, egy tévé és két fotel.|lakás",
+    "Mi ŝatus vivi en domo kun granda ĝardeno.|Szívesen laknék egy nagy kertes házban.|lakás",
+    # Étkezés, étterem
+    "Ĉu ĉi tiu tablo estas libera?|Szabad ez az asztal?|étkezés",
+    "Kion vi rekomendas?|Mit ajánl?|étkezés",
+    "Mi ŝatus mendi tablon por du personoj por la sepa horo.|Szeretnék asztalt foglalni két főre hét órára.|étkezés",
+    "La supo estas malvarma, bonvolu varmigi ĝin.|Hideg a leves, kérem, melegítse meg.|étkezés",
+    "Ĉu la trinkmono estas inkluzivita en la prezo?|Benne van a borravaló az árban?|étkezés",
+    "Bonan apetiton!|Jó étvágyat!|étkezés",
+    # Vásárlás
+    "Kiom kostas unu kilogramo da tomatoj?|Mennyibe kerül egy kiló paradicsom?|vásárlás",
+    "Mi nur rigardas, dankon.|Csak nézelődöm, köszönöm.|vásárlás",
+    "Ĉu vi havas ĝin en alia koloro?|Van más színben is?|vásárlás",
+    "Mi prenos ĝin. Ĉu mi povas pagi per kreditkarto?|Megveszem. Fizethetek hitelkártyával?|vásárlás",
+    "La vendejo estas malfermita de la oka ĝis la dudeka.|A bolt reggel nyolctól este nyolcig van nyitva.|vásárlás",
+    # Idő
+    "Kioma horo estas? – Estas kvarono post la deka.|Hány óra van? – Negyed tizenegy.|idő",
+    "La kurso okazas ĉiun lundon kaj merkredon vespere.|A tanfolyam minden hétfőn és szerdán este van.|idő",
+    "Hodiaŭ estas la dek-kvina de marto.|Ma március tizenötödike van.|idő",
+    "Mi naskiĝis la dudekan de aprilo.|Április huszadikán születtem.|idő",
+    # Egészség
+    "Mi ne fartas bone, mi havas kapdoloron kaj febron.|Nem érzem jól magam, fáj a fejem és lázas vagyok.|egészség",
+    "La kuracisto diris, ke mi restu tri tagojn en la lito.|Az orvos azt mondta, hogy maradjak három napig ágyban.|egészség",
+    "Kiam vi havas tempon por mi? Mi ŝatus registriĝi.|Mikor ér rá? Szeretnék időpontot kérni.|egészség",
+    "Oni devas manĝi sane kaj regule sporti.|Egészségesen kell étkezni és rendszeresen sportolni.|egészség",
+    # Időjárás
+    "Laŭ la veterprognozo morgaŭ estos sunbrile kaj varme.|Az időjárás-jelentés szerint holnap napos és meleg idő lesz.|természet",
+    "Estis tiel malvarme, ke la lago frostiĝis.|Olyan hideg volt, hogy befagyott a tó.|természet",
+    "Mi preferas la someron, ĉar mi ŝatas naĝi.|A nyarat jobban szeretem, mert szeretek úszni.|természet",
+    # Utazás
+    "Pardonu, kiel mi venos al la stacidomo?|Elnézést, hogyan jutok el a pályaudvarra?|utazás",
+    "Iru rekte, poste turniĝu dekstren ĉe la dua strato.|Menjen egyenesen, aztán a második utcánál forduljon jobbra.|utazás",
+    "Kiam foriras la sekva trajno al Budapeŝto?|Mikor indul a következő vonat Budapestre?|utazás",
+    "Mi ŝatus rezervi unulitan ĉambron por tri noktoj.|Szeretnék foglalni egy egyágyas szobát három éjszakára.|utazás",
+    "Ĉu la matenmanĝo estas inkluzivita?|A reggeli benne van az árban?|utazás",
+    "Pasintjare ni feriis en Kroatio, kaj ni tre ĝuis la maron.|Tavaly Horvátországban nyaraltunk, és nagyon élveztük a tengert.|utazás",
+    "Kiom longe daŭras la vojaĝo per buso?|Mennyi ideig tart az út busszal?|utazás",
+    # Város
+    "En nia urbo estas multaj muzeoj kaj belaj parkoj.|A városunkban sok múzeum és szép park van.|város",
+    "La poŝtoficejo troviĝas kontraŭ la preĝejo.|A posta a templommal szemben található.|város",
+    "Mi preferas la vilaĝon, ĉar tie estas pli trankvile.|Jobban szeretem a falut, mert ott nyugodtabb.|város",
+    # Munka, iskola
+    "Mi laboras ĉe komerca firmao kiel kontisto.|Egy kereskedelmi cégnél dolgozom könyvelőként.|munka",
+    "Mia laboro komenciĝas je la oka kaj finiĝas je la kvara.|A munkám nyolckor kezdődik és négykor ér véget.|munka",
+    "Mi lernas Esperanton jam du jarojn, kaj nun mi preparas min por la ekzameno.|Két éve tanulok eszperantóul, és most a vizsgára készülök.|munka",
+    "Post la ekzameno mi volas partopreni en internacia kongreso.|A vizsga után részt szeretnék venni egy nemzetközi kongresszuson.|munka",
+    # Szabadidő
+    "En mia libertempo mi ŝatas legi, promeni kaj renkonti amikojn.|A szabadidőmben szeretek olvasni, sétálni és barátokkal találkozni.|szabadidő",
+    "Ĉu vi havas emon iri al la teatro ĉi-sabate?|Van kedved elmenni színházba ezen a szombaton?|szabadidő",
+    "Bedaŭrinde mi ne povas, ĉar mi devas labori.|Sajnos nem tudok, mert dolgoznom kell.|szabadidő",
+    "Kiam mi estis infano, mi ofte ludis futbalon kun miaj amikoj.|Gyerekkoromban gyakran fociztam a barátaimmal.|szabadidő",
+    "Se mi havus pli da tempo, mi lernus ludi gitaron.|Ha több időm lenne, megtanulnék gitározni.|szabadidő",
+    # Levélírás, telefon
+    "Kara amiko, dankon pro via letero.|Kedves barátom, köszönöm a leveledet.|levél",
+    "Mi esperas, ke vi kaj via familio fartas bone.|Remélem, te és a családod jól vagytok.|levél",
+    "Mi antaŭĝojas pri via respondo.|Előre is örülök a válaszodnak.|levél",
+    "Korajn salutojn de via amikino Kati.|Szívélyes üdvözlettel: barátnőd, Kati.|levél",
+    "Halo, ĉi tie parolas Mária. Ĉu mi povas paroli kun Andreo?|Halló, itt Mária beszél. Beszélhetnék Andrással?|levél",
+    "Bonvolu atendi momenton, mi tuj vokos lin.|Kérem, várjon egy pillanatot, máris hívom.|levél",
+    ""]

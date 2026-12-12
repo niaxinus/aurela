@@ -1,0 +1,8 @@
+# hiba: 8:33: ez a függvény nem futtatható GPU-n: rekordok összehasonlítása (6. sor)
+use gpu
+packed record P
+    a: u8
+fn f(p: P) -> bool
+    return p == p
+fn main()
+    a := gpu.map([P(a: u8(1))], f)

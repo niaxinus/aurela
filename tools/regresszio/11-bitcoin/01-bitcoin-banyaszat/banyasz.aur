@@ -1,0 +1,100 @@
+module banyasz
+use gpu
+use ido
+use blokkfej
+use mag
+use sha256
+
+# A nonce-keresés: a fej első 64 bájtjának SHA-állapotát (midstate) egyszer számoljuk ki,
+# nonce-onként már csak a második blokk és a második SHA-256 fut (mag.aur).
+# Két út: gpu.map (GPU, ha nincs: a CPU összes szálán), vagy saját async feladatok a CPU-n.
+
+pub record Munka
+    m: [int]          # midstate, 8 szó
+    t0: int           # a fej 16–18. szava: a merkle-gyökér vége, az idő, az nBits
+    t1: int
+    t2: int
+    hatar: int        # szűrőhatár (blokkfej.szuro_hatar)
+
+pub record Kor
+    jeloltek: [int]   # a szűrőn átjutott nonce-ok (még pontosan ellenőrizni kell)
+    db: int           # kipróbált nonce-ok
+    ms: int           # eltelt idő
+
+pub fn elokeszit(f: blokkfej.Blokkfej, cel: [int]) -> Munka
+    w := sha256.szavak(blokkfej.sorosit(f))
+    mid := sha256.tomorit(sha256.H0, w.szelet(0, 16))
+    return Munka(m: mid, t0: w[16], t1: w[17], t2: w[18], hatar: blokkfej.szuro_hatar(cel))
+
+# Egy nonce-tartomány a CPU-n, egyetlen feladatban.
+async fn cpu_resz(mu: Munka, kezdo: int, db: int) -> [int]
+    m0 := mu.m[0]
+    m1 := mu.m[1]
+    m2 := mu.m[2]
+    m3 := mu.m[3]
+    m4 := mu.m[4]
+    m5 := mu.m[5]
+    m6 := mu.m[6]
+    m7 := mu.m[7]
+    t0 := mu.t0
+    t1 := mu.t1
+    t2 := mu.t2
+    c := mu.hatar
+    ki: [int] = []
+    for n in kezdo..kezdo + db
+        if mag.jelolt(n, m0, m1, m2, m3, m4, m5, m6, m7, t0, t1, t2, c)
+            ki.push(n)
+    return ki
+
+# Egy kör a CPU-n: a tartományt `feladatok` részre osztja, és párhuzamosan futtatja.
+pub async fn cpu_kor(mu: Munka, kezdo: int, db: int, feladatok: int) -> Kor
+    t := ido.most()
+    resz := (db + feladatok - 1) / feladatok
+    ts: [Task[[int]]] = []
+    k := kezdo
+    while k < kezdo + db
+        n := resz
+        if k + n > kezdo + db
+            n = kezdo + db - k
+        ts.push(cpu_resz(mu, k, n))
+        k = k + n
+    eredmenyek := await ido.mind(ts)
+    ki: [int] = []
+    for e in eredmenyek
+        for x in e
+            ki.push(x)
+    return Kor(jeloltek: ki, db: db, ms: ido.most() - t)
+
+# Egy kör a gpu.map-pel (GPU nélkül ugyanez a CPU szálain fut).
+pub async fn gpu_kor(mu: Munka, kezdo: int, db: int) -> Kor
+    t := ido.most()
+    m0 := mu.m[0]
+    m1 := mu.m[1]
+    m2 := mu.m[2]
+    m3 := mu.m[3]
+    m4 := mu.m[4]
+    m5 := mu.m[5]
+    m6 := mu.m[6]
+    m7 := mu.m[7]
+    t0 := mu.t0
+    t1 := mu.t1
+    t2 := mu.t2
+    c := mu.hatar
+    nonceok: [int] = []
+    for n in kezdo..kezdo + db
+        nonceok.push(n)
+    jo := await gpu.map(nonceok, n => mag.jelolt(n, m0, m1, m2, m3, m4, m5, m6, m7, t0, t1, t2, c))
+    ki: [int] = []
+    for i, b in jo
+        if b
+            ki.push(kezdo + i)
+    return Kor(jeloltek: ki, db: db, ms: ido.most() - t)
+
+# A jelöltek pontos ellenőrzése a teljes, listás SHA256d-vel: az első valódi találat nonce-a, vagy -1.
+pub fn ellenoriz(f: blokkfej.Blokkfej, cel: [int], jeloltek: [int]) -> int
+    for n in jeloltek
+        g := f
+        g.nonce = n
+        if blokkfej.megfelel(blokkfej.hash(g), cel)
+            return n
+    return -1

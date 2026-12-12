@@ -1,0 +1,7 @@
+# hiba: 7:23: a GPU-n futó függvény lambda vagy nevesített függvény lehet (nem változóban tárolt érték)
+use gpu
+fn n(x: int) -> int
+    return x * x
+fn main()
+    g := n
+    a := gpu.map([1], g)

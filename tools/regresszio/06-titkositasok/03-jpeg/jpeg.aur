@@ -1,0 +1,313 @@
+module jpeg
+use bit
+use sha256
+use seged
+use kulcs
+use utf8
+use transzform
+use huffman
+
+# A JPEG-szerű, veszteségmentes kódoló, kulcsos (titkosító) lépésekkel.
+#
+#   JPEG (kép)                         itt (UTF-8 szöveg vagy bináris fájl)
+#   ───────────────────────────────    ─────────────────────────────────────────────────────────
+#   RGB → YCbCr színtér                UTF-8 bájtok → Unicode-kódpontok (binárisnál: a bájtok)
+#   8×8-as blokkok, szélek ismétlése   64 elemes blokkok, az utolsó a záró elem ismétlésével
+#   DCT (lebegőpontos)                 egész Haar / S-transzformáció, 3 szint (megfordítható)
+#   kvantálás (veszteséges)            1-es lépésköz → nincs veszteség
+#   cikcakk-kiolvasás                  ugyanaz a ZIGZAG tábla
+#   DC: DPCM az előző blokkhoz         ugyanaz
+#   AC: (futás, méret) + amplitúdó     ugyanaz, ZRL (16 nulla) és EOB (blokk vége) szimbólummal
+#   Huffman (optimalizált tábla)       ugyanaz, kanonikus kódokkal
+#
+# Kulcsos lépések (a JPEG-titkosítás irodalmából ismert, „formátumtartó” fogások):
+#   1. blokkcsere: a blokkok kódolási sorrendje a kulcsból kevert permutáció
+#   2. előjeltitkosítás: minden együttható (és DC-különbség) előjele a kulcsfolyam egy bitjével
+#      átfordulhat – a nagyságuk nem változik, így a tömörítést nem rontja
+#   3. titkos Huffman-kiosztás: az azonos hosszú kódok sorrendje kulcsból kevert
+# Ezek önmagukban gyengék; a valódi védelmet a külső AES-256 réteg adja (csomag.aur).
+#
+# Belső formátum (ez kerül az AES alá):
+#   mód (1: 0 bináris, 1 UTF-8) | eredeti bájthossz (8) | szimbólumszám (8) | SHA-256 (32)
+#   | DC-tábla | AC-tábla | bitfolyam hossza bitben (8) | bitfolyam
+# Visszafejtéskor az eredeti SHA-256 lenyomata bizonyítja, hogy a visszaállítás bitre pontos.
+
+pub const MOD_BINARIS = 0
+pub const MOD_UTF8 = 1
+const ZRL = 15 * 32               # 16 nulla egymás után
+const EOB = 0                     # a blokk többi együtthatója nulla
+
+pub record JpegKulcs
+    blokk_elotag: [int]
+    elojel_elotag: [int]
+    rang_dc: [int]
+    rang_ac: [int]
+
+pub record Statisztika
+    mod: int
+    bajtok: int               # az eredeti hossz
+    szimbolumok: int
+    blokkok: int
+    nulla_ac: int             # nulla AC-együtthatók száma
+    osszes_ac: int
+    eob: int                  # hány blokk ért véget EOB-vel
+    dc_szimb: int             # a DC-tábla mérete
+    ac_szimb: int
+    folyam_bajt: int          # az entrópiakódolt folyam hossza
+    belso_bajt: int           # a teljes belső csomag
+
+pub record Kodolt
+    bajtok: [int]
+    stat: Statisztika
+
+pub fn kulcsok(fo: [int]) -> JpegKulcs
+    return JpegKulcs(blokk_elotag: kulcs.alkulcs(fo, 3), elojel_elotag: kulcs.alkulcs(fo, 4),
+                     rang_dc: kulcs.permutacio(kulcs.alkulcs(fo, 5), huffman.SZIMBOLUMOK),
+                     rang_ac: kulcs.permutacio(kulcs.alkulcs(fo, 6), huffman.SZIMBOLUMOK))
+
+# ── amplitúdó (mint a JPEG-ben: méretkategória + a méretnyi bit) ─────────────────
+
+pub fn meret(v: int) -> int
+    a := v
+    if a < 0
+        a = -a
+    s := 0
+    while a > 0
+        a = bit.jobbra(a, 1)
+        s = s + 1
+    return s
+
+fn amplitudo_bitek(v: int, s: int) -> int
+    if v >= 0
+        return v
+    return v + bit.maszk(s)
+
+fn amplitudo_ertek(b: int, s: int) -> int
+    if s == 0
+        return 0
+    if b >= bit.balra(1, s - 1)
+        return b
+    return b - bit.maszk(s)
+
+fn fordit(kf: [int], blokk: int, i: int) -> bool
+    return bit.van(kf[8 * blokk + i / 8], i % 8)
+
+# ── kódolás ──────────────────────────────────────────────────────────────────
+
+pub fn kodol(adat: [int], kk: JpegKulcs) -> Kodolt!
+    # mód: ha a bemenet szabályos UTF-8, kódpontokon dolgozunk, különben bájtokon
+    mod := MOD_BINARIS
+    szimb := adat
+    if len(adat) > 0
+        cps := utf8.dekodol(adat) else => [-1]      # a -1 nem lehet kódpont: ez jelzi a hibát
+        if cps != [-1]
+            mod = MOD_UTF8
+            szimb = cps
+    n := len(szimb)
+    nb := (n + transzform.BLOKK - 1) / transzform.BLOKK
+    perm := kulcs.permutacio(kk.blokk_elotag, nb)
+    kf := kulcs.folyam(kk.elojel_elotag, 8 * nb)
+
+    # 1. menet: az események (tábla, szimbólum, amplitúdóbitek, méret) összegyűjtése
+    e_tabla: [int] = []
+    e_szimb: [int] = []
+    e_bitek: [int] = []
+    e_meret: [int] = []
+    gyak_dc: [int] = []
+    gyak_ac: [int] = []
+    for i in 0..huffman.SZIMBOLUMOK
+        gyak_dc.push(0)
+        gyak_ac.push(0)
+    nulla_ac := 0
+    eob_db := 0
+    elozo_dc := 0
+    blokk: [int] = []
+    for i in 0..transzform.BLOKK
+        blokk.push(0)
+    for k in 0..nb
+        alap := perm[k] * transzform.BLOKK
+        for i in 0..transzform.BLOKK
+            idx := alap + i
+            if idx < n
+                blokk[i] = szimb[idx]
+            else
+                blokk[i] = szimb[n - 1]        # a szélek ismétlése, mint a JPEG-ben
+        c := transzform.elore(blokk)
+
+        # DC: különbség az előző blokkéhoz képest, kulcsos előjellel
+        dc := c[0]
+        kul := dc - elozo_dc
+        elozo_dc = dc
+        if fordit(kf, k, 0)
+            kul = -kul
+        s := meret(kul)
+        e_tabla.push(0)
+        e_szimb.push(s)
+        e_bitek.push(amplitudo_bitek(kul, s))
+        e_meret.push(s)
+        gyak_dc[s] = gyak_dc[s] + 1
+
+        # AC: cikcakk-sorrend, nullafutások
+        futas := 0
+        for i in 1..transzform.BLOKK
+            v := c[transzform.ZIGZAG[i]]
+            if v == 0
+                futas = futas + 1
+                nulla_ac = nulla_ac + 1
+                continue
+            if fordit(kf, k, i)
+                v = -v
+            while futas > 15
+                e_tabla.push(1)
+                e_szimb.push(ZRL)
+                e_bitek.push(0)
+                e_meret.push(0)
+                gyak_ac[ZRL] = gyak_ac[ZRL] + 1
+                futas = futas - 16
+            sv := meret(v)
+            sz := futas * 32 + sv
+            e_tabla.push(1)
+            e_szimb.push(sz)
+            e_bitek.push(amplitudo_bitek(v, sv))
+            e_meret.push(sv)
+            gyak_ac[sz] = gyak_ac[sz] + 1
+            futas = 0
+        if futas > 0
+            e_tabla.push(1)
+            e_szimb.push(EOB)
+            e_bitek.push(0)
+            e_meret.push(0)
+            gyak_ac[EOB] = gyak_ac[EOB] + 1
+            eob_db = eob_db + 1
+
+    # 2. Huffman-táblák a gyakoriságokból, kulcsos kanonikus kiosztással
+    h_dc := huffman.hosszak(gyak_dc)
+    h_ac := huffman.hosszak(gyak_ac)
+    for x in h_dc
+        if x > huffman.MAX_HOSSZ
+            return hiba("túl hosszú Huffman-kód")
+    for x in h_ac
+        if x > huffman.MAX_HOSSZ
+            return hiba("túl hosszú Huffman-kód")
+    k_dc := huffman.kodok(h_dc, kk.rang_dc)
+    k_ac := huffman.kodok(h_ac, kk.rang_ac)
+
+    # 3. menet: a bitfolyam
+    huffman.iro_kezd()
+    for j in 0..len(e_szimb)
+        s := e_szimb[j]
+        if e_tabla[j] == 0
+            huffman.ir(k_dc[s], h_dc[s])
+        else
+            huffman.ir(k_ac[s], h_ac[s])
+        if e_meret[j] > 0
+            huffman.ir(e_bitek[j], e_meret[j])
+    bitszam := huffman.iro_bitszam()
+    folyam := huffman.iro_vege()
+
+    ki: [int] = [mod]
+    ki = seged.hozzafuz_szam(ki, len(adat), 8)
+    ki = seged.hozzafuz_szam(ki, n, 8)
+    ki = seged.osszefuz(ki, sha256.osszeg(adat))
+    ki = seged.osszefuz(ki, huffman.tabla_bajtok(h_dc))
+    ki = seged.osszefuz(ki, huffman.tabla_bajtok(h_ac))
+    ki = seged.hozzafuz_szam(ki, bitszam, 8)
+    ki = seged.osszefuz(ki, folyam)
+
+    dc_db := 0
+    ac_db := 0
+    for x in h_dc
+        if x > 0
+            dc_db = dc_db + 1
+    for x in h_ac
+        if x > 0
+            ac_db = ac_db + 1
+    st := Statisztika(mod: mod, bajtok: len(adat), szimbolumok: n, blokkok: nb, nulla_ac: nulla_ac,
+                      osszes_ac: 63 * nb, eob: eob_db, dc_szimb: dc_db, ac_szimb: ac_db,
+                      folyam_bajt: len(folyam), belso_bajt: len(ki))
+    return Kodolt(bajtok: ki, stat: st)
+
+# ── dekódolás ────────────────────────────────────────────────────────────────
+
+pub fn dekodol(b: [int], kk: JpegKulcs) -> [int]!
+    if len(b) < 1 + 8 + 8 + 32
+        return hiba("csonka belső csomag")
+    mod := b[0]
+    if mod != MOD_BINARIS and mod != MOD_UTF8
+        return hiba("ismeretlen mód: " + string(mod))
+    hossz := seged.szam(b, 1, 8)
+    n := seged.szam(b, 9, 8)
+    lenyomat := b.szelet(17, 49)
+    t1 := try huffman.tabla_olvas(b, 49)
+    t2 := try huffman.tabla_olvas(b, t1.kovetkezo)
+    p := t2.kovetkezo
+    if p + 8 > len(b)
+        return hiba("csonka belső csomag")
+    bitszam := seged.szam(b, p, 8)
+    folyam := b.szelet(p + 8, len(b))
+    if bitszam > 8 * len(folyam)
+        return hiba("csonka bitfolyam")
+
+    d_dc := huffman.dekodolo(t1.hosszak, kk.rang_dc)
+    d_ac := huffman.dekodolo(t2.hosszak, kk.rang_ac)
+    nb := (n + transzform.BLOKK - 1) / transzform.BLOKK
+    perm := kulcs.permutacio(kk.blokk_elotag, nb)
+    kf := kulcs.folyam(kk.elojel_elotag, 8 * nb)
+    huffman.olvaso_kezd(folyam, bitszam)
+
+    ki: [int] = []
+    for i in 0..nb * transzform.BLOKK
+        ki.push(0)
+    elozo_dc := 0
+    for k in 0..nb
+        c: [int] = []
+        for i in 0..transzform.BLOKK
+            c.push(0)
+        s := try huffman.dekodol(d_dc)
+        if s > 31
+            return hiba("hibás DC-szimbólum")
+        ab := try huffman.olvas(s)
+        kul := amplitudo_ertek(ab, s)
+        if fordit(kf, k, 0)
+            kul = -kul
+        elozo_dc = elozo_dc + kul
+        c[0] = elozo_dc
+
+        i := 1
+        while i < transzform.BLOKK
+            sz := try huffman.dekodol(d_ac)
+            futas := sz / 32
+            sv := sz % 32
+            if sv == 0
+                if sz == EOB
+                    break
+                if sz != ZRL
+                    return hiba("hibás AC-szimbólum")
+                i = i + 16
+                continue
+            i = i + futas
+            if i >= transzform.BLOKK
+                return hiba("az együtthatók túlfutnak a blokkon")
+            vb := try huffman.olvas(sv)
+            v := amplitudo_ertek(vb, sv)
+            if fordit(kf, k, i)
+                v = -v
+            c[transzform.ZIGZAG[i]] = v
+            i = i + 1
+
+        minta := transzform.vissza(c)
+        alap := perm[k] * transzform.BLOKK
+        for j in 0..transzform.BLOKK
+            ki[alap + j] = minta[j]
+
+    szimb := ki.szelet(0, n)
+    adat := szimb
+    if mod == MOD_UTF8
+        adat = try utf8.kodol(szimb)
+    else
+        for x in adat
+            if x < 0 or x > 255
+                return hiba("hibás bájtérték a visszaállított adatban")
+    if len(adat) != hossz or sha256.osszeg(adat) != lenyomat
+        return hiba("a visszaállított adat nem egyezik az eredeti lenyomatával")
+    return adat

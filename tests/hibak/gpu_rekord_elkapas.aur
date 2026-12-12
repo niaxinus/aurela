@@ -1,0 +1,7 @@
+# hiba: 7:23: ez a függvény nem futtatható GPU-n: a lambda rekordot kap el ('r')
+use gpu
+packed record P
+    a: u8
+fn main()
+    r := P(a: u8(1))
+    a := gpu.map([1], x => x + int(r.a))

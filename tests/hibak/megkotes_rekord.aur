@@ -1,0 +1,7 @@
+# hiba: 4:9: a(z) 'Doboz' T típusparaméterének megkötése Szam (szám: int, float, f32 vagy fix szélességű egész), de 'bool' nem ilyen
+record Doboz[T: Szam]
+    ertek: T
+fn f(d: Doboz[bool])
+    return
+fn main()
+    return

@@ -1,0 +1,66 @@
+# Aszinkron feladatok több szálon: async fn, await, Task, időzítők, fájlok
+module main
+use io (print)
+use ido
+use fajl
+
+szamlalo := 0                  # modulállapot: a hozzáférés kölcsönös kizárással fut
+
+fn novel() -> int
+    szamlalo = szamlalo + 1
+    return szamlalo
+
+async fn letolt(nev: string, ms: int) -> string
+    await ido.var(ms)
+    return nev + " kész"
+
+# CPU-igényes munka: több feladat párhuzamosan, több magon fut
+async fn fib(n: int) -> int
+    return fib_szinkron(n)
+
+fn fib_szinkron(n: int) -> int
+    if n < 2
+        return n
+    return fib_szinkron(n - 1) + fib_szinkron(n - 2)
+
+async fn szamol(db: int)
+    i := 0
+    while i < db
+        novel()
+        i = i + 1
+
+fn main()
+    # két letöltés egyszerre: összesen ~100 ms, nem 200
+    kezdet := ido.most()
+    a := letolt("a", 100)
+    b := letolt("b", 100)
+    print(await a)
+    print(await b)
+    eltelt := ido.most() - kezdet
+    print(eltelt >= 100 and eltelt < 190)
+
+    # mindre várás
+    feladatok := [30, 31, 32, 33].map(n => fib(n))
+    print(await ido.mind(feladatok))
+
+    # modulállapot sok szálról: nem vész el frissítés
+    dolgozok := [1, 2, 3, 4, 5, 6, 7, 8].map(_ => szamol(10000))
+    print(len(dolgozok))
+
+    # időzítő callbackkel
+    ido.utana(50) =>
+        print("50 ms eltelt")
+    await ido.var(80)
+
+    # fájlok
+    try await fajl.ir("/tmp/aurela_proba.txt", "első sor\nmásodik sor")
+    tartalom := try await fajl.olvas("/tmp/aurela_proba.txt")
+    print(len(tartalom))
+    print(fajl.letezik("/tmp/aurela_proba.txt"))
+    print(fajl.letezik("nincs_ilyen.txt"))
+
+    i := 0
+    while i < len(dolgozok)
+        await dolgozok[i]
+        i = i + 1
+    print(novel() - 1)

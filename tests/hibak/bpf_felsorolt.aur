@@ -1,0 +1,11 @@
+# hiba: 8:14: a(z) 'szur' BPF-programban nem használható: felsorolt típus (heapfoglalás)
+use bpf
+enum Szin
+    Piros
+    Kek
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    e := Szin.Piros
+    return bpf.ATENGED
+fn main()
+    x := 1

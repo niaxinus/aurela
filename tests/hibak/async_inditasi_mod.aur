@@ -1,0 +1,5 @@
+# hiba: 5:16: ismeretlen indítási mód: :mindjart (lehet :azonnal vagy :halasztott)
+fn f(x: int) -> int
+    return x
+fn main()
+    t := async(:mindjart, f, 1)

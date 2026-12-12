@@ -1,0 +1,59 @@
+# Rekordok, értékszemantika, pont-szintaxis.
+
+record Pont
+    x: float
+    y: float
+
+record Vonal
+    a: Pont
+    b: Pont
+    cimkek: [string]
+
+fn eltol(p: Pont, dx: float) -> Pont
+    p.x = p.x + dx
+    return p
+
+fn negyzetosszeg(p: Pont) -> float
+    return p.x * p.x + p.y * p.y
+
+test "létrehozás és mezők"
+    p := Pont(y: 2.0, x: 1.0)
+    assert p.x == 1.0
+    assert p.y == 2.0
+    p.x = 5.0
+    assert p.x == 5.0
+
+test "mély egyenlőség"
+    assert Pont(x: 1.0, y: 2.0) == Pont(x: 1.0, y: 2.0)
+    assert Pont(x: 1.0, y: 2.0) != Pont(x: 1.0, y: 3.0)
+
+test "az értékadás másol"
+    a := Pont(x: 1.0, y: 1.0)
+    b := a
+    b.x = 99.0
+    assert a.x == 1.0
+    assert b.x == 99.0
+
+test "a paraméter független másolat"
+    p := Pont(x: 1.0, y: 0.0)
+    q := eltol(p, 2.0)
+    assert p.x == 1.0
+    assert q.x == 3.0
+
+test "pont-szintaxis"
+    p := Pont(x: 3.0, y: 4.0)
+    assert p.negyzetosszeg() == 25.0
+    assert p.eltol(1.0).negyzetosszeg() == 32.0
+
+test "beágyazott rekord és lista a mezőben"
+    v := Vonal(a: Pont(x: 0.0, y: 0.0), b: Pont(x: 1.0, y: 1.0), cimkek: [])
+    v.b.x = 7.0
+    v.cimkek.push("fő")
+    w := v
+    w.cimkek.push("másolat")
+    assert v.b.x == 7.0
+    assert v.cimkek == ["fő"]
+    assert len(w.cimkek) == 2
+
+test "kiírás szövegként"
+    assert string(Pont(x: 1.0, y: 2.5)) == "Pont(x: 1.0, y: 2.5)"

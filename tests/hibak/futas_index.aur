@@ -1,0 +1,5 @@
+# futás: futásidejű hiba (5. sor): index a határon kívül: 5 (a lista hossza: 2)
+fn main()
+    xs := [1, 2]
+    i := 5
+    x := xs[i]

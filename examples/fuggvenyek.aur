@@ -1,0 +1,75 @@
+# Függvények értékként, lambdák, closure-ök, callbackek
+module main
+use io (print)
+
+record Gomb
+    felirat: string
+    kattintas: fn(string) -> string
+
+fn duplaz(x: int) -> int
+    return x * 2
+
+fn alkalmaz(f: fn(int) -> int, x: int) -> int
+    return f(x)
+
+fn szorzo(n: int) -> fn(int) -> int
+    return x => x * n          # az n érték szerint kerül a closure-be
+
+fn ismetel(n: int, cb: fn(int))
+    i := 0
+    while i < n
+        cb(i)
+        i = i + 1
+
+fn main()
+    # nevesített függvény és lambda értékként
+    print(alkalmaz(duplaz, 21))
+    print(alkalmaz(x => x + 1, 41))
+
+    # closure: érték szerinti elkapás
+    harom := szorzo(3)
+    tiz := szorzo(10)
+    print(harom(5))
+    print(tiz(5))
+
+    alap := 100
+    hozzaad := (x: int) => x + alap
+    alap = 0                   # a closure a régi értéket látja
+    print(hozzaad(1))
+
+    # listafüggvények
+    xs := [1, 2, 3, 4, 5, 6]
+    print(xs.map(x => x * x))
+    print(xs.filter(x => x % 2 == 0))
+    print(xs.reduce(0, (acc, x) => acc + x))
+    print(xs.map(duplaz).filter(x => x > 6))
+    print(xs.map(x => "#" + string(x)))
+
+    # záró blokk: többsoros callback
+    elotag := "elem"
+    xs.each() x =>
+        if x % 3 == 0
+            print(elotag + " " + string(x) + " osztható 3-mal")
+
+    ismetel(2) i =>
+        print("kör: " + string(i))
+
+    osszeg := xs.reduce(0) (acc, x) =>
+        if x > 3
+            return acc + x
+        return acc
+    print(osszeg)
+
+    # blokktörzsű lambda változóban, kikövetkeztetett visszatérési típussal
+    besorol := (x: int) =>
+        if x < 0
+            return "negatív"
+        return "nemnegatív"
+    print(besorol(-5))
+
+    # függvény rekordmezőben és listában
+    g := Gomb(felirat: "OK", kattintas: nev => "megnyomta: " + nev)
+    print(g.kattintas("Anna"))
+    muveletek: [fn(int) -> int] = [duplaz, harom, x => x - 1]
+    print(muveletek.map(f => f(10)))
+    print(g)

@@ -1,0 +1,5 @@
+# hiba: 3:36: extern eredménye szám, bool vagy mutato lehet, nem 'string' (C-szöveghez: mutato és memoria.szoveg)
+unsafe module main
+extern "C" fn getenv(n: string) -> string
+fn main()
+    return

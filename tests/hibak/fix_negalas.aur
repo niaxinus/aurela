@@ -1,0 +1,4 @@
+# hiba: 4:10: előjel nélküli típus ('u8') nem negálható
+fn main()
+    a: u8 = 1
+    b := -a

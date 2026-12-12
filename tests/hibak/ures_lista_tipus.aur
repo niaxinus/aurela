@@ -1,0 +1,3 @@
+# hiba: 3:11: az üres lista elemtípusa nem kikövetkeztethető; írd ki, pl. xs: [int] = []
+fn main()
+    xs := []

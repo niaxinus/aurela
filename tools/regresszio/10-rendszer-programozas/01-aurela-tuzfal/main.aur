@@ -1,0 +1,466 @@
+module main
+use io (print)
+use fajl
+use ido
+use rendszer
+use seged (tized, szazalek, igazit, egesz)
+use naplo
+use halozat (Kapcsolat)
+use tanulo (Esemeny)
+use integritas
+use ssh_figyelo (Incidens)
+use vedelem
+use szimulacio
+
+# Aurela tűzfal – öntanuló, önfejlesztő hálózat- és behatolásfigyelő.
+#
+#   - figyeli a be- ÉS kimenő kapcsolatokat (folyamatonként tanulja a szokásos forgalmat),
+#   - gyanús kapcsolatnál riaszt, a visszajelzésből (enged / tilt) fejleszti magát,
+#   - figyeli a kritikus fájlokat, és összeveti a változásokat az élő SSH-munkamenetekkel,
+#   - védelmi módban (root + --vedelem) nftables-szel tiltja a támadó IP-ket (be és ki).
+
+const VERZIO = "2.0"
+
+record Idopont
+    mp: int
+    ora: int
+    szoveg: string
+
+record Riasztas
+    id: int
+    fajta: string            # "hálózat" | "ssh" | "fájl"
+    ip: string
+    szoveg: string
+    esemeny: Esemeny
+    incidens: Incidens
+    kezelve: string          # "" | "engedve" | "tiltva"
+
+riasztasok: [Riasztas] = []
+kovetkezo_id := 1
+adatkonyvtar := ""
+vedelmi_mod := false
+reszletes := false
+fut := true
+sajat_cimek: {string: bool} = {}
+fajl_riasztas_db := 0          # ebben a körben kiírt "SSH nélküli" fájlriasztások
+elnyomott: [string] = []       # a körönkénti korlát fölöttiek (pl. csomagfrissítés)
+const FAJL_RIASZTAS_KORONKENT = 5
+
+fn sugo()
+    print("Aurela tűzfal " + VERZIO + " – öntanuló hálózat- és behatolásfigyelő")
+    print("")
+    print("Használat:  tuzfal [kapcsolók]            folyamatos figyelés")
+    print("            tuzfal allapot                a megtanult modell összegzése")
+    print("            tuzfal szimulal               az SSH × fájlváltozás algoritmus bemutatása")
+    print("")
+    print("  --vedelem           éles védelem: nftables-tiltás (root kell); nélküle csak figyel")
+    print("  --tanulas <perc>    tanulási idő az első indításkor (alap: 60) – addig nincs riasztás")
+    print("  --idokoz <mp>       letapogatás gyakorisága (alap: 5)")
+    print("  --ssh-port <port>   további SSH-port (a 22 mindig figyelt)")
+    print("  --adat <könyvtár>   a modell és a napló helye")
+    print("  --egyszer           egyetlen kör, utána kilép (teszteléshez)")
+    print("  --reszletes         minden fájlváltozást és új kapcsolatot kiír")
+    print("  --szintelen         színek nélkül")
+    print("")
+    print("Futás közben (Enter): h súgó · r riasztások · tilt <n> · enged <n> · nullaz [kezelt]")
+    print("                      bizalom <ip> · felold <ip> · s állapot · ssh · ment · q kilépés")
+
+fn hasznalati_hiba(u: string)
+    print("✖ " + u + "  (súgó: -h)")
+    io.kilep(2)
+
+async fn idopont() -> Idopont
+    s := await rendszer.kimenet("date", ["+%s %H %Y-%m-%d %H:%M:%S"]) else => ""
+    r := s.levag().darabol("")
+    if len(r) < 4
+        return Idopont(mp: ido.most() / 1000, ora: 0, szoveg: "????-??-?? ??:??:??")
+    return Idopont(mp: egesz(r[0]), ora: egesz(r[1]), szoveg: r[2] + " " + r[3])
+
+fn ures_esemeny() -> Esemeny
+    k := Kapcsolat(proto: "", allapot: "", helyi_ip: "", helyi_port: 0, tavoli_ip: "", tavoli_port: 0,
+        folyamat: "", pid: 0, irany: "", kuldott: 0, fogadott: 0, kulcs: "")
+    return Esemeny(kapcsolat: k, jellemzok: [], pont: 0.0, okok: [], ora: 0)
+
+fn felvesz(fajta: string, ip: string, szoveg: string, e: Esemeny, inc: Incidens) -> int
+    id := kovetkezo_id
+    kovetkezo_id = kovetkezo_id + 1
+    riasztasok.push(Riasztas(id: id, fajta: fajta, ip: ip, szoveg: szoveg, esemeny: e, incidens: inc, kezelve: ""))
+    if len(riasztasok) > 200
+        riasztasok.torol(0)
+    return id
+
+fn keres(id: int) -> int
+    for i, r in riasztasok
+        if r.id == id
+            return i
+    return -1
+
+# --- tiltás / feloldás ---
+async fn tiltas(ip: string, ok: string)
+    if ip == "" or halozat.visszacsatolt(ip) or sajat_cimek.van(ip)
+        naplo.figyel("nem tiltom (saját vagy üres cím): " + ip)
+        return
+    tanulo.tilt(ip)
+    ssh_figyelo.valodi_tamadas(ip)
+    if vedelem.aktiv()
+        await vedelem.tilt(ip) else e => naplo.riaszt("nft hiba: " + e)
+        naplo.kritikus("TILTVA (be és ki): " + ip + " – " + ok)
+    else
+        naplo.figyel(ip + " tiltólistára került, de figyelő módban fut (éles tiltás: root + --vedelem)")
+
+async fn feloldas(ip: string)
+    tanulo.felold(ip)
+    await vedelem.felold(ip) else e => naplo.riaszt("nft hiba: " + e)
+
+# --- egy kör ---
+fn halozati_riasztas(e: Esemeny)
+    k := e.kapcsolat
+    szoveg := halozat.leiras(k)
+    id := felvesz("hálózat", k.tavoli_ip, szoveg, e, ssh_figyelo.ures_incidens())
+    naplo.riaszt("[#" + string(id) + "] GYANÚS KAPCSOLAT  " + szoveg + "  gyanú: " + szazalek(e.pont) +
+        "\nokok: " + e.okok.osszefuz(", ") +
+        "\n→ 'tilt " + string(id) + "' ha támadás, 'enged " + string(id) + "' ha rendben van (ebből tanul)")
+
+async fn ssh_incidens(inc: Incidens)
+    reszlet := ""
+    if inc.reszlet != ""
+        reszlet = "\n" + inc.reszlet
+    if inc.ip == ""
+        if inc.szint == 0
+            if reszletes
+                naplo.info("fájlváltozás: " + inc.tipus + " " + inc.ut)
+            return
+        fajl_riasztas_db = fajl_riasztas_db + 1
+        if fajl_riasztas_db > FAJL_RIASZTAS_KORONKENT
+            elnyomott.push(inc.tipus + " " + inc.ut)
+            return
+        id := felvesz("fájl", "", inc.tipus + " " + inc.ut, ures_esemeny(), inc)
+        naplo.figyel("[#" + string(id) + "] kritikus fájl változott SSH nélkül: " + inc.tipus + " " + inc.ut +
+            "  gyanú: " + szazalek(inc.pont) + reszlet + "\n→ 'enged " + string(id) + "' ha rendben van (megtanulja)")
+        return
+    fej := ("SSH " + inc.ip + " alatt " + inc.tipus + ": " + inc.ut + "  (változás " + szazalek(inc.pont) +
+        ", munkamenet " + szazalek(inc.osszpont) + ")\nokok: " + inc.okok.osszefuz(", ") + reszlet)
+    if inc.szint == 0 or not inc.uj_szint
+        if inc.szint >= 2
+            naplo.riaszt(fej)
+        elif inc.szint == 1 or reszletes
+            naplo.figyel(fej)
+        return
+    id := felvesz("ssh", inc.ip, inc.tipus + " " + inc.ut, ures_esemeny(), inc)
+    szint := ssh_figyelo.SZINT_NEVEK[inc.szint]
+    if inc.szint == 3
+        naplo.kritikus("[#" + string(id) + "] " + szint + "  " + fej)
+        if not tanulo.megbizhato_e(inc.ip)
+            n := tanulo.ip_veszelyes(inc.ip)
+            if n > 0
+                naplo.info("a hálózati modell " + string(n) + " kapcsolatból tanult erről az IP-ről")
+            await tiltas(inc.ip, "SSH-incidens #" + string(id))
+        naplo.info("ha ez te voltál: 'enged " + string(id) + "' (feloldja és tanul belőle)")
+    elif inc.szint == 2
+        naplo.riaszt("[#" + string(id) + "] " + szint + "  " + fej + "\n→ 'tilt " + string(id) + "' / 'enged " + string(id) + "'")
+    else
+        naplo.figyel("[#" + string(id) + "] " + szint + "  " + fej)
+
+async fn kor()
+    t := await idopont()
+    naplo.idobelyeg(t.szoveg)
+    kep := await halozat.letapogat() else e =>
+        naplo.riaszt("ss hiba: " + e)
+        return
+    for k in kep.kapcsolatok
+        sajat_cimek[k.helyi_ip] = true
+    for u in ssh_figyelo.frissit(kep.kapcsolatok, t.mp, t.ora, tanulo.utolso_uj_celok())
+        if u.tartalmaz("új, még sosem")
+            naplo.figyel(u)
+        else
+            naplo.info(u)
+    tanulo.ssh_allapot(ssh_figyelo.idegen_aktiv())
+    for e in tanulo.feldolgoz(kep.kapcsolatok, t.ora)
+        halozati_riasztas(e)
+    valtozasok := await integritas.letapogat()
+    fajl_riasztas_db = 0
+    elnyomott = []
+    for inc in ssh_figyelo.ertekel(valtozasok, t.mp, t.ora)
+        await ssh_incidens(inc)
+    if len(elnyomott) > 0
+        naplo.figyel("… és még " + string(len(elnyomott)) + " kritikus fájl változott SSH nélkül " +
+            "(csomagfrissítés? a rutinjukat megtanulta):\n" + elnyomott.osszefuz("\n"))
+    await naplo.urit()
+
+# --- mentés / betöltés ---
+async fn ment()
+    await fajl.ir(adatkonyvtar + "/modell.txt", tanulo.ment()) else e => naplo.riaszt("mentési hiba: " + e)
+    await fajl.ir(adatkonyvtar + "/fajlok.txt", integritas.ment()) else e => naplo.riaszt("mentési hiba: " + e)
+    await fajl.ir(adatkonyvtar + "/ssh.txt", ssh_figyelo.ment()) else e => naplo.riaszt("mentési hiba: " + e)
+
+async fn betolt(home: string)
+    m := await fajl.olvas(adatkonyvtar + "/modell.txt") else => ""
+    tanulo.betolt(m)
+    f := await fajl.olvas(adatkonyvtar + "/fajlok.txt") else => ""
+    integritas.betolt(f)
+    s := await fajl.olvas(adatkonyvtar + "/ssh.txt") else => ""
+    ssh_figyelo.betolt(s)
+    for ip in tanulo.megbizhatok()
+        ssh_figyelo.bizalom(ip)
+    lista_ut := adatkonyvtar + "/figyelt.txt"
+    if not fajl.letezik(lista_ut)
+        await fajl.ir(lista_ut, integritas.alap_lista(home)) else e => naplo.riaszt("figyelt.txt: " + e)
+    l := await fajl.olvas(lista_ut) else => integritas.alap_lista(home)
+    integritas.lista_betolt(l)
+
+async fn leall()
+    fut = false
+    await ment()
+    await vedelem.leallit()
+    naplo.info("modell elmentve: " + adatkonyvtar + " – viszlát")
+    await naplo.urit()
+    io.kilep(0)
+
+# --- parancsok futás közben ---
+fn riasztasok_listaja()
+    if len(riasztasok) == 0
+        naplo.ki("nincs riasztás")
+        return
+    kezd := 0
+    if len(riasztasok) > 15
+        kezd = len(riasztasok) - 15
+    for r in riasztasok.szelet(kezd, len(riasztasok))
+        allapot := r.kezelve
+        if allapot == ""
+            allapot = "nyitott"
+        naplo.ki("  #" + igazit(string(r.id), 4) + igazit(r.fajta, 9) + igazit(allapot, 9) + r.szoveg)
+
+async fn visszajelzes(arg: string, veszelyes: bool)
+    i := keres(egesz(arg))
+    if i < 0
+        naplo.ki("nincs ilyen riasztás: " + arg + "  (lista: r)")
+        return
+    r := riasztasok[i]
+    if veszelyes
+        r.kezelve = "tiltva"
+        if r.fajta == "hálózat"
+            tanulo.visszajelzes(r.esemeny, true)
+        else
+            n := tanulo.ip_veszelyes(r.ip)
+        await tiltas(r.ip, "kézi megerősítés #" + string(r.id))
+        naplo.jo("#" + string(r.id) + " megerősítve támadásként – a modell tanult belőle (küszöb: " +
+            tized(tanulo.kuszob_erteke(), 3) + ")")
+    else
+        r.kezelve = "engedve"
+        if r.fajta == "hálózat"
+            tanulo.visszajelzes(r.esemeny, false)
+        else
+            ssh_figyelo.hamis_riasztas(r.incidens)
+            if r.ip != "" and tanulo.tiltott_e(r.ip)
+                await feloldas(r.ip)
+        naplo.jo("#" + string(r.id) + " hamis riasztás – megtanulva, legközelebb kevésbé gyanús (küszöb: " +
+            tized(tanulo.kuszob_erteke(), 3) + ")")
+    riasztasok[i] = r
+
+# Riasztások nullázása (V2.0). "nullaz": mind; "nullaz kezelt": csak a már engedett / tiltott.
+# A megtanult modell (súlyok, küszöb, alapvonal) és a tiltólista NEM változik.
+fn riasztasok_nullazasa(csak_kezelt: bool)
+    if csak_kezelt
+        maradt: [Riasztas] = []
+        for r in riasztasok
+            if r.kezelve == ""
+                maradt.push(r)
+        torolt := len(riasztasok) - len(maradt)
+        riasztasok = maradt
+        naplo.jo(string(torolt) + " kezelt riasztás törölve, " + string(len(maradt)) + " nyitott maradt")
+        return
+    torolt := len(riasztasok)
+    riasztasok = []
+    kovetkezo_id = 1
+    tanulo.riasztasok_nullazasa()
+    ssh_figyelo.riasztasok_nullazasa()
+    naplo.jo("riasztások nullázva (" + string(torolt) + " törölve, a sorszámozás újra #1-től) – " +
+        "a megtanult modell és a tiltólista megmaradt")
+
+async fn parancs(sor: string)
+    r := sor.levag().darabol("")
+    if len(r) == 0
+        return
+    p := r[0].kisbetus()
+    arg := ""
+    if len(r) > 1
+        arg = r[1]
+    if p == "h" or p == "?" or p == "sugo" or p == "súgó"
+        naplo.ki("h súgó · r riasztások · tilt <n> · enged <n> · nullaz [kezelt] · bizalom <ip> · felold <ip> · s állapot · ssh · ment · q kilépés")
+    elif p == "r"
+        riasztasok_listaja()
+    elif p == "nullaz" or p == "nulláz"
+        if arg != "" and arg != "kezelt"
+            naplo.ki("használat: nullaz          – minden riasztás törlése")
+            naplo.ki("           nullaz kezelt   – csak a már engedett / tiltott riasztások törlése")
+            return
+        riasztasok_nullazasa(arg == "kezelt")
+    elif p == "tilt"
+        await visszajelzes(arg, true)
+    elif p == "enged"
+        await visszajelzes(arg, false)
+    elif p == "bizalom"
+        if not halozat.ervenyes_ip(arg)
+            naplo.ki("érvénytelen IP: " + arg)
+            return
+        tanulo.bizalom(arg)
+        ssh_figyelo.bizalom(arg)
+        await vedelem.felold(arg) else => print("")
+        naplo.jo(arg + " megbízható (tiltás feloldva, nem riaszt rá)")
+    elif p == "felold"
+        await feloldas(arg)
+        naplo.jo(arg + " feloldva")
+    elif p == "s"
+        for s in tanulo.osszegzes()
+            naplo.ki(s)
+        naplo.ki("fájlfigyelő: " + string(integritas.fajlok_szama()) + " fájl, " + string(len(integritas.lista())) + " figyelt hely")
+        for s in ssh_figyelo.osszegzes()
+            naplo.ki(s)
+        mod := "figyelő mód"
+        if vedelem.aktiv()
+            mod = "VÉDELMI mód (nftables)"
+        naplo.ki(mod + ", adat: " + adatkonyvtar)
+    elif p == "ssh"
+        for s in ssh_figyelo.osszegzes()
+            naplo.ki(s)
+    elif p == "ment"
+        await ment()
+        naplo.jo("elmentve")
+    elif p == "q" or p == "kilep"
+        await leall()
+    else
+        naplo.ki("ismeretlen parancs: " + p + "  (súgó: h)")
+    await naplo.urit()
+
+async fn parancsfigyelo()
+    ures := 0
+    while fut
+        t0 := ido.most()
+        sor := await io.sor()
+        if sor.levag() == "" and ido.most() - t0 < 20
+            ures = ures + 1
+            if ures >= 5
+                return            # a bemenet véget ért (pl. szolgáltatásként fut)
+            continue
+        ures = 0
+        await parancs(sor)
+
+async fn foprogram(idokoz: int, egyszer: bool)
+    korszam := 0
+    while fut
+        await kor()
+        korszam = korszam + 1
+        if egyszer
+            return
+        if korszam % 60 == 0
+            await ment()
+        if tanulo.tanulo_fazis() and korszam % 120 == 0
+            naplo.info("tanulás: még " + string(tanulo.hatralevo_tanulas()) + " kör az éles figyelésig")
+        await ido.var(idokoz * 1000)
+
+fn main()
+    args := io.argumentumok()
+    tanulas_perc := 60
+    idokoz := 5
+    egyszer := false
+    szines := true
+    allapot_mod := false
+    i := 0
+    while i < len(args)
+        a := args[i]
+        if a == "-h" or a == "--sugo" or a == "--help"
+            sugo()
+            return
+        elif a == "allapot"
+            allapot_mod = true
+        elif a == "szimulal"
+            szimulacio.futtat()
+            return
+        elif a == "--vedelem"
+            vedelmi_mod = true
+        elif a == "--egyszer"
+            egyszer = true
+        elif a == "--reszletes"
+            reszletes = true
+        elif a == "--szintelen"
+            szines = false
+        elif a == "--tanulas" or a == "--idokoz" or a == "--ssh-port" or a == "--adat"
+            if i + 1 >= len(args)
+                hasznalati_hiba(a + " után érték kell")
+            ertek := args[i + 1]
+            i = i + 1
+            if a == "--adat"
+                adatkonyvtar = ertek
+            else
+                n := ertek.egesz() else => -1
+                if n < 0
+                    hasznalati_hiba("érvénytelen szám: " + ertek)
+                if a == "--tanulas"
+                    tanulas_perc = n
+                elif a == "--idokoz"
+                    idokoz = math_max1(n)
+                else
+                    ssh_figyelo.port_hozzaad(n)
+        else
+            hasznalati_hiba("ismeretlen kapcsoló: " + a)
+        i = i + 1
+
+    uid := await rendszer.kimenet("id", ["-u"]) else => "1000"
+    root := uid.levag() == "0"
+    home := await rendszer.kimenet("printenv", ["HOME"]) else => "/root"
+    home = home.levag()
+    if adatkonyvtar == ""
+        if root
+            adatkonyvtar = "/var/lib/aurela-tuzfal"
+        else
+            adatkonyvtar = home + "/.local/share/aurela-tuzfal"
+    await rendszer.kimenet("mkdir", ["-p", adatkonyvtar + "/mentes"]) else e =>
+        print("✖ nem hozható létre: " + adatkonyvtar + " (" + e + ")")
+        io.kilep(1)
+    await rendszer.kimenet("chmod", ["700", adatkonyvtar]) else => ""
+    await naplo.indit(adatkonyvtar + "/naplo.txt", szines)
+    integritas.beallit(adatkonyvtar + "/mentes")
+    korok_orankent := 3600 / idokoz
+    tanulo.beallit(tanulas_perc * 60 / idokoz, korok_orankent)
+    await betolt(home)
+
+    if allapot_mod
+        for s in tanulo.osszegzes()
+            print(s)
+        print("fájlfigyelő: " + string(integritas.fajlok_szama()) + " fájl alapvonala mentve, " +
+            string(len(integritas.lista())) + " figyelt hely (" + adatkonyvtar + "/figyelt.txt)")
+        for s in ssh_figyelo.osszegzes()
+            print(s)
+        return
+
+    t := await idopont()
+    naplo.idobelyeg(t.szoveg)
+    naplo.info("Aurela tűzfal " + VERZIO + " indul – adat: " + adatkonyvtar)
+    if vedelmi_mod and not root
+        naplo.figyel("a --vedelem root jogot kér; figyelő módban folytatom")
+        vedelmi_mod = false
+    if vedelmi_mod
+        await vedelem.indit(tanulo.tiltottak()) else e =>
+            naplo.riaszt("nftables nem indítható (" + e + "); figyelő módban folytatom")
+        if vedelem.aktiv()
+            naplo.jo("védelmi mód: nftables tábla 'inet aurela_tuzfal' (be- és kimenő tiltás), " +
+                string(len(tanulo.tiltottak())) + " korábban tiltott IP visszatöltve")
+    else
+        naplo.info("figyelő mód: riaszt és tanul, de nem tilt (éles tiltás: root + --vedelem)")
+    if not root
+        naplo.info("nem root: más felhasználók folyamatainak neve és egyes fájlok (pl. /etc/shadow) rejtve maradnak")
+    if tanulo.tanulo_fazis()
+        naplo.info("tanulási fázis: még " + string(tanulo.hatralevo_tanulas()) + " kör (~" +
+            string(tanulo.hatralevo_tanulas() * idokoz / 60) + " perc) – addig csak megfigyel")
+    naplo.info("SSH × fájlváltozás figyelés: " + string(len(integritas.lista())) + " figyelt hely; parancsok: h")
+
+    if not egyszer
+        figyelo := parancsfigyelo()
+    await foprogram(idokoz, egyszer)
+    await ment()
+    await naplo.urit()
+
+fn math_max1(n: int) -> int
+    if n < 1
+        return 1
+    return n

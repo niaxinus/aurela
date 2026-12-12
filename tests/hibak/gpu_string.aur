@@ -1,0 +1,5 @@
+# hiba: 5:22: ez a függvény nem futtatható GPU-n: string (heapfoglalás)
+use gpu
+fn main()
+    xs := [1, 2]
+    t := gpu.map(xs, x => len(string(x)))

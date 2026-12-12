@@ -1,0 +1,24 @@
+module main
+use io
+
+fn osztja(a: int, b: int) -> bool
+    return b != 0 and a % b == 0
+
+fn prim(n: int) -> bool
+    if n < 2
+        return false
+    d := 2
+    while d * d <= n
+        if osztja(n, d)
+            return false
+        d = d + 1
+    return true
+
+fn main()
+    n := 1
+    while n < 30
+        if prim(n)
+            io.print(n)
+        n = n + 1
+    io.print(-7 / 2)
+    io.print(not false or false)

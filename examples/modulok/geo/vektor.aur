@@ -1,0 +1,8 @@
+module vektor
+use matek (gyok, negyzet, PI)
+
+pub fn hossz(x: float, y: float) -> float
+    return gyok(negyzet(x) + negyzet(y))
+
+pub fn kor_terulet(r: float) -> float
+    return PI * negyzet(r)

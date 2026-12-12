@@ -1,0 +1,182 @@
+module ellenorzo
+use rendszer
+
+# Egy honlap ellenőrzése: elérhetőség, HTTP-állapot, válaszidő, átirányítás,
+# HTTPS-tanúsítvány lejárata, és (ha meg van adva) egy elvárt szöveg a lapon.
+# A lekérést a curl végzi egy kis sh-szkripten át; a szkript minden esetben
+# 0-val lép ki, és egyetlen tabulátorral tagolt sort ír ki az eredményről.
+
+pub record Beallitas
+    idokorlat: int        # másodperc
+    lassu_ms: int         # ennél lassabb válasz: figyelmeztetés
+    tanusitvany_nap: int  # ennyi napon belül lejáró tanúsítvány: figyelmeztetés
+
+pub record Honlap
+    url: string
+    elvart: string        # a lapon keresendő szöveg ("" = nincs)
+
+pub const OK = 0
+pub const FIGYELEM = 1
+pub const HIBA = 2
+
+pub record Eredmeny
+    honlap: Honlap
+    allapot: int          # OK / FIGYELEM / HIBA
+    http_kod: int
+    ido_ms: int
+    vegso_url: string
+    tanusitvany_nap: int  # hány nap múlva jár le (-1: nincs adat / nem HTTPS)
+    megjegyzesek: [string]
+
+# $1 = url, $2 = időkorlát (mp), $3 = elvárt szöveg (üres is lehet)
+const SZKRIPT: [string] = [
+    "export LC_ALL=C",
+    "t=$(mktemp) || { printf 'EREDMENY\\t99\\t0\\t0\\t-1\\t000\\t0\\t\\t0\\tnem hozható létre ideiglenes fájl\\t0\\n'; exit 0; }",
+    "ki=$(curl -s -L --max-redirs 10 --max-time \"$2\" -A 'honlapfigyelo/1.0 (aurela)' -o \"$t\" -w '%{http_code}\\t%{time_total}\\t%{url_effective}\\t%{num_redirects}\\t%{errormsg}\\t%{size_download}\\n%{certs}' -- \"$1\")",
+    "rc=$?",
+    "lejar=$(printf '%s\\n' \"$ki\" | grep -m1 '^Expire date:' | cut -d: -f2-)",
+    "lejar_mp=0",
+    "[ -n \"$lejar\" ] && lejar_mp=$(date -d \"$lejar\" +%s 2>/dev/null || echo 0)",
+    "talalt=-1",
+    "if [ -n \"$3\" ]; then grep -qaiF -- \"$3\" \"$t\" && talalt=1 || talalt=0; fi",
+    "rm -f \"$t\"",
+    "printf 'EREDMENY\\t%s\\t%s\\t%s\\t%s\\t%s\\n' \"$rc\" \"$(date +%s)\" \"$lejar_mp\" \"$talalt\" \"$(printf '%s\\n' \"$ki\" | head -n 1)\""
+]
+
+# Ha nincs megadva protokoll, https:// elé kerül.
+pub fn normalizal(url: string) -> string
+    u := url.levag()
+    if u.kezdodik("http://") or u.kezdodik("https://")
+        return u
+    return "https://" + u
+
+pub async fn ellenoriz(h: Honlap, b: Beallitas) -> Eredmeny
+    e := Eredmeny(honlap: h, allapot: OK, http_kod: 0, ido_ms: 0, vegso_url: "",
+                  tanusitvany_nap: -1, megjegyzesek: [])
+    ki := await rendszer.kimenet("sh", ["-c", SZKRIPT.osszefuz("\n"), "sh", h.url, string(b.idokorlat), h.elvart]) else hb =>
+        e.allapot = HIBA
+        e.megjegyzesek.push("a curl nem futtatható: " + hb)
+        return e
+    sor := ""
+    for s in ki.darabol("\n")
+        if s.kezdodik("EREDMENY\t")
+            sor = s
+    m := sor.darabol("\t")
+    if len(m) < 11
+        e.allapot = HIBA
+        e.megjegyzesek.push("értelmezhetetlen curl-kimenet")
+        return e
+    rc := m[1].egesz() else => 99
+    most := m[2].egesz() else => 0
+    lejar := m[3].egesz() else => 0
+    talalt := m[4].egesz() else => -1
+    e.http_kod = m[5].egesz() else => 0
+    mp := m[6].tort() else => 0.0
+    e.ido_ms = int(mp * 1000.0)
+    e.vegso_url = m[7]
+    atiranyitas := m[8].egesz() else => 0
+    hibauzenet := m[9]
+    meret := m[10].egesz() else => 0
+
+    if rc != 0
+        e.allapot = HIBA
+        e.megjegyzesek.push(curl_hiba(rc, hibauzenet, b.idokorlat))
+        return e
+
+    if e.http_kod >= 400
+        e.allapot = HIBA
+        e.megjegyzesek.push("HTTP " + string(e.http_kod) + " – " + http_szoveg(e.http_kod))
+    elif e.http_kod >= 300
+        e = figyelmeztet(e, "HTTP " + string(e.http_kod) + " – az átirányítás nem vezetett célba")
+    elif e.http_kod < 200
+        e.allapot = HIBA
+        e.megjegyzesek.push("váratlan HTTP-válasz: " + string(e.http_kod))
+
+    if e.allapot != HIBA and meret == 0 and e.http_kod != 204
+        e = figyelmeztet(e, "üres válasz (0 bájt)")
+
+    if talalt == 0
+        e.allapot = HIBA
+        e.megjegyzesek.push("a lapon nem szerepel: „" + h.elvart + "”")
+
+    if e.ido_ms > b.lassu_ms
+        e = figyelmeztet(e, "lassú válasz: " + mp_szoveg(e.ido_ms))
+
+    if atiranyitas > 0 and e.vegso_url != h.url
+        e.megjegyzesek.push("átirányítva ide: " + e.vegso_url)
+
+    if e.vegso_url.kezdodik("https://")
+        if lejar > 0 and most > 0
+            e.tanusitvany_nap = (lejar - most) / 86400
+            if lejar <= most
+                e.allapot = HIBA
+                e.megjegyzesek.push("a tanúsítvány lejárt")
+            elif e.tanusitvany_nap < b.tanusitvany_nap
+                e = figyelmeztet(e, "a tanúsítvány " + string(e.tanusitvany_nap) + " napon belül lejár")
+    elif e.vegso_url.kezdodik("http://")
+        e = figyelmeztet(e, "nem HTTPS-en érhető el")
+    return e
+
+# Megjegyzés hozzáadása; az állapot legalább FIGYELEM lesz (a HIBA marad).
+fn figyelmeztet(e: Eredmeny, szoveg: string) -> Eredmeny
+    if e.allapot == OK
+        e.allapot = FIGYELEM
+    e.megjegyzesek.push(szoveg)
+    return e
+
+fn mp_szoveg(ms: int) -> string
+    if ms < 1000
+        return string(ms) + " ms"
+    tized := (ms % 1000) / 100
+    return string(ms / 1000) + "," + string(tized) + " mp"
+
+# A curl hibakódjai közül a gyakoriak magyarul.
+fn curl_hiba(rc: int, uzenet: string, idokorlat: int) -> string
+    if rc == 3
+        return "hibás cím (URL)"
+    if rc == 6
+        return "a domain nem oldható fel (DNS) – lejárt vagy elírt domain?"
+    if rc == 7
+        return "a kapcsolat nem jött létre (a szerver nem válaszol vagy elutasítja)"
+    if rc == 28
+        return "időtúllépés (" + string(idokorlat) + " mp)"
+    if rc == 35
+        return "TLS/SSL kézfogási hiba"
+    if rc == 47
+        return "túl sok átirányítás (körbeirányítás?)"
+    if rc == 52
+        return "a szerver üres választ adott"
+    if rc == 56
+        return "a kapcsolat megszakadt adatfogadás közben"
+    if rc == 60
+        return "érvénytelen tanúsítvány: " + uzenet
+    if rc == 99
+        return uzenet
+    if uzenet != ""
+        return "curl-hiba (" + string(rc) + "): " + uzenet
+    return "curl-hiba (" + string(rc) + ")"
+
+fn http_szoveg(kod: int) -> string
+    if kod == 400
+        return "hibás kérés"
+    if kod == 401
+        return "hitelesítés szükséges"
+    if kod == 403
+        return "hozzáférés megtagadva"
+    if kod == 404
+        return "az oldal nem található"
+    if kod == 410
+        return "az oldal megszűnt"
+    if kod == 429
+        return "túl sok kérés"
+    if kod == 500
+        return "belső szerverhiba"
+    if kod == 502
+        return "hibás átjáró (a háttérszerver nem válaszol)"
+    if kod == 503
+        return "a szolgáltatás nem elérhető"
+    if kod == 504
+        return "átjáró-időtúllépés"
+    if kod >= 500
+        return "szerverhiba"
+    return "klienshiba"

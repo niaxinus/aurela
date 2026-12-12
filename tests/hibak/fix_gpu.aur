@@ -1,0 +1,8 @@
+# hiba: 8:18: a(z) 'gpu.map' rekordelemének minden mezője szám vagy bool legyen, de 'Sor.nev' típusa 'string'
+use gpu
+record Sor
+    nev: string
+    n: u8
+fn main()
+    xs := [Sor(nev: "a", n: u8(1))]
+    a := gpu.map(xs, s => int(s.n))

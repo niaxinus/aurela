@@ -1,0 +1,247 @@
+module spanyol
+
+# Spanyol szövegsegédek: ékezetes bevitel, összehasonlítás, nyelvtani tipp egy szóhoz.
+
+# Ékezetes betűk egyszerű begépelése:  a' → á, e' → é, i' → í, o' → ó, u' → ú,
+# n~ → ñ, u: → ü, ?? → ¿, !! → ¡  (kis- és nagybetűvel is).
+pub fn bevitel(s: string) -> string
+    t := s
+    t = t.csere("a'", "á").csere("A'", "Á").csere("e'", "é").csere("E'", "É")
+    t = t.csere("i'", "í").csere("I'", "Í").csere("o'", "ó").csere("O'", "Ó")
+    t = t.csere("u'", "ú").csere("U'", "Ú").csere("n~", "ñ").csere("N~", "Ñ")
+    t = t.csere("u:", "ü").csere("U:", "Ü").csere("??", "¿").csere("!!", "¡")
+    return t
+
+const EKEZETES = "áéíóúüñÁÉÍÓÚÜÑ"
+const EKEZET_NELKUL = "aeiouunAEIOUUN"
+
+# Ékezetek nélkül (á → a, ñ → n ...).
+pub fn ekezet_nelkul(s: string) -> string
+    t := s
+    for i in 0..len(EKEZETES)
+        t = t.csere(EKEZETES.szelet(i, i + 1), EKEZET_NELKUL.szelet(i, i + 1))
+    return t
+
+# SQL-kifejezés: az oszlop kisbetűsen, ékezetek nélkül (kereséshez).
+pub fn sql_alap(oszlop: string) -> string
+    ki := "lower(" + oszlop + ")"
+    for i in 0..len(EKEZETES)
+        ki = "replace(" + ki + ",'" + EKEZETES.szelet(i, i + 1) + "','" + EKEZET_NELKUL.szelet(i, i + 1).kisbetus() + "')"
+    return ki
+
+const IRASJELEK = ".,!?;:–—-\"'()«»„”…¿¡"
+
+# Összehasonlításhoz: kisbetű, írásjelek és felesleges szóközök nélkül (az ékezet marad).
+pub fn normal(s: string) -> string
+    t := bevitel(s).kisbetus()
+    for ch in IRASJELEK
+        t = t.csere(ch, " ")
+    return t.darabol("").osszefuz(" ")
+
+# Mint a normal(), de az ékezeteket is elhagyja.
+pub fn laza(s: string) -> string
+    return ekezet_nelkul(normal(s))
+
+# A cél szavainak hány százaléka szerepel a válaszban (0..100); az ékezet itt nem számít.
+pub fn egyezes(valasz: string, cel: string) -> int
+    v := laza(valasz).darabol("")
+    c := laza(cel).darabol("")
+    if len(c) == 0
+        return 0
+    talalt := 0
+    for sz in c
+        if v.tartalmaz(sz)
+            talalt = talalt + 1
+    return talalt * 100 / len(c)
+
+# A célmondat szavai közül a válaszból hiányzók (ékezet nélkül összevetve).
+pub fn hianyzok(valasz: string, cel: string) -> [string]
+    v := laza(valasz).darabol("")
+    ki: [string] = []
+    for sz in cel.darabol("")
+        l := laza(sz)
+        if l != "" and not v.tartalmaz(l)
+            ki.push(sz)
+    return ki
+
+# A névelő nélküli szó: "el libro" → "libro", "la mano" → "mano".
+pub fn nevelo_nelkul(es: string) -> string
+    for n in ["el ", "la ", "los ", "las "]
+        if es.kezdodik(n)
+            return es.szelet(len(n), len(es))
+    return es
+
+fn to(s: string, levag: int) -> string
+    return s.szelet(0, len(s) - levag)
+
+# Rendhagyó igék: infinitivus | jelen idő (yo, tú, él, nosotros, ellos) | múlt (yo, él) | megjegyzés
+const RENDHAGYO: [string] = [
+    "ser|soy, eres, es, somos, son|fui, fue|állandó tulajdonság, foglalkozás, származás",
+    "estar|estoy, estás, está, estamos, están|estuve, estuvo|hely, állapot, hogylét",
+    "ir|voy, vas, va, vamos, van|fui, fue|ir a + főnévi igenév = közeli jövő",
+    "tener|tengo, tienes, tiene, tenemos, tienen|tuve, tuvo|tener que + igenév = kell",
+    "venir|vengo, vienes, viene, venimos, vienen|vine, vino|",
+    "hacer|hago, haces, hace, hacemos, hacen|hice, hizo|hace frío/calor = hideg/meleg van",
+    "decir|digo, dices, dice, decimos, dicen|dije, dijo|",
+    "poner|pongo, pones, pone, ponemos, ponen|puse, puso|",
+    "salir|salgo, sales, sale, salimos, salen|salí, salió|",
+    "saber|sé, sabes, sabe, sabemos, saben|supe, supo|tudni valamit / tudni csinálni",
+    "conocer|conozco, conoces, conoce, conocemos, conocen|conocí, conoció|ismerni (embert, helyet)",
+    "dar|doy, das, da, damos, dan|di, dio|",
+    "ver|veo, ves, ve, vemos, ven|vi, vio|",
+    "oír|oigo, oyes, oye, oímos, oyen|oí, oyó|",
+    "traer|traigo, traes, trae, traemos, traen|traje, trajo|",
+    "poder|puedo, puedes, puede, podemos, pueden|pude, pudo|o → ue",
+    "querer|quiero, quieres, quiere, queremos, quieren|quise, quiso|e → ie",
+    "dormir|duermo, duermes, duerme, dormimos, duermen|dormí, durmió|o → ue",
+    "volver|vuelvo, vuelves, vuelve, volvemos, vuelven|volví, volvió|o → ue",
+    "jugar|juego, juegas, juega, jugamos, juegan|jugué, jugó|u → ue",
+    "pensar|pienso, piensas, piensa, pensamos, piensan|pensé, pensó|e → ie",
+    "empezar|empiezo, empiezas, empieza, empezamos, empiezan|empecé, empezó|e → ie",
+    "cerrar|cierro, cierras, cierra, cerramos, cierran|cerré, cerró|e → ie",
+    "entender|entiendo, entiendes, entiende, entendemos, entienden|entendí, entendió|e → ie",
+    "preferir|prefiero, prefieres, prefiere, preferimos, prefieren|preferí, prefirió|e → ie",
+    "sentir|siento, sientes, siente, sentimos, sienten|sentí, sintió|e → ie",
+    "encontrar|encuentro, encuentras, encuentra, encontramos, encuentran|encontré, encontró|o → ue",
+    "costar|cuesta, cuestan (3. sz.)|costó|o → ue",
+    "llover|llueve|llovió|o → ue, csak 3. személyben",
+    "nevar|nieva|nevó|e → ie, csak 3. személyben",
+    "pedir|pido, pides, pide, pedimos, piden|pedí, pidió|e → i",
+    "repetir|repito, repites, repite, repetimos, repiten|repetí, repitió|e → i",
+    "servir|sirvo, sirves, sirve, servimos, sirven|serví, sirvió|e → i",
+    "seguir|sigo, sigues, sigue, seguimos, siguen|seguí, siguió|e → i",
+    "llamarse|me llamo, te llamas, se llama, nos llamamos, se llaman|me llamé, se llamó|visszaható",
+    "despertarse|me despierto, te despiertas, se despierta, nos despertamos, se despiertan|me desperté, se despertó|e → ie, visszaható",
+    "acostarse|me acuesto, te acuestas, se acuesta, nos acostamos, se acuestan|me acosté, se acostó|o → ue, visszaható",
+    "vestirse|me visto, te vistes, se viste, nos vestimos, se visten|me vestí, se vistió|e → i, visszaható",
+    "sentarse|me siento, te sientas, se sienta, nos sentamos, se sientan|me senté, se sentó|e → ie, visszaható",
+    "conducir|conduzco, conduces, conduce, conducimos, conducen|conduje, condujo|",
+    "leer|leo, lees, lee, leemos, leen|leí, leyó|",
+    "haber|hay (van, létezik)|hubo|hay = van/vannak; he/has/ha + -ado/-ido = befejezett múlt",
+    "gustar|me gusta(n), te gusta(n), le gusta(n)|me gustó|tetszik: a dolog az alany!",
+    "doler|me duele(n), te duele(n)|me dolió|o → ue, a gustar mintájára",
+    ""]
+
+# Szabályos ragozás az igenév végződése (ar/er/ir) alapján; visszaható igénél névmással.
+fn ragoz(inf: string, vissza: bool) -> [string]
+    ki: [string] = []
+    if len(inf) < 3
+        return ki
+    t := to(inf, 2)
+    v := inf.szelet(len(inf) - 2, len(inf))
+    jelen: [string] = []
+    mult: [string] = []
+    igenev := ""
+    if v == "ar"
+        jelen = ["o", "as", "a", "amos", "áis", "an"]
+        mult = ["é", "aste", "ó"]
+        igenev = "ado"
+    elif v == "er"
+        jelen = ["o", "es", "e", "emos", "éis", "en"]
+        mult = ["í", "iste", "ió"]
+        igenev = "ido"
+    elif v == "ir" or v == "ír"
+        jelen = ["o", "es", "e", "imos", "ís", "en"]
+        mult = ["í", "iste", "ió"]
+        igenev = "ido"
+    else
+        return ki
+    nevm: [string] = ["", "", "", "", "", ""]
+    if vissza
+        nevm = ["me ", "te ", "se ", "nos ", "os ", "se "]
+    j: [string] = []
+    for i, veg in jelen
+        j.push(nevm[i] + t + veg)
+    m: [string] = []
+    for i, veg in mult
+        m.push(nevm[i] + t + veg)
+    ki.push("Jelen: " + j.osszefuz(", "))
+    gerund := "ando"
+    if igenev == "ido"
+        gerund = "iendo"
+    ki.push("Múlt: " + m.osszefuz(", ") + " · befejezett: " + nevm[0] + "he " + t + igenev + " · -va: " + t + gerund)
+    return ki
+
+# Rövid nyelvtani magyarázat a kártya hátoldalára a szófaj és a végződés alapján.
+pub fn tipp(es: string, szofaj: string, tema: string) -> [string]
+    ki: [string] = []
+    if len(es) < 2
+        return ki
+    if szofaj == "ige"
+        inf := es
+        if inf.vegzodik("se") and len(inf) > 4
+            inf = to(inf, 2)
+        for r in RENDHAGYO
+            m := r.darabol("|")
+            if len(m) == 4 and m[0] == es
+                ki.push("Rendhagyó!  Jelen: " + m[1])
+                ki.push("Múlt (yo, él): " + m[2])
+                if m[3] != ""
+                    ki.push(m[3])
+                return ki
+        vissza := es.vegzodik("se") and len(es) > 4
+        for s in ragoz(inf, vissza)
+            ki.push(s)
+        if vissza
+            ki.push("Visszaható ige: a névmás (me, te, se, nos, os, se) a ragozott ige előtt áll.")
+        return ki
+    if es.tartalmaz(" ") and not (szofaj == "főnév" and len(es.darabol(" ")) == 2)
+        return ki
+    if szofaj == "főnév"
+        szo := nevelo_nelkul(es)
+        nev := es.szelet(0, len(es) - len(szo)).levag()
+        if nev == "el"
+            ki.push("Hímnem (el).  Többes: los " + tobbes(szo) + " · határozatlan: un " + szo)
+        elif nev == "la"
+            ki.push("Nőnem (la).  Többes: las " + tobbes(szo) + " · határozatlan: una " + szo)
+        elif nev == "los" or nev == "las"
+            ki.push("Többes számú főnév (" + nev + ").")
+        if nev == "el" and szo.vegzodik("a")
+            ki.push("Figyelem: -a végű, mégis hímnem!")
+        elif nev == "la" and szo.vegzodik("o")
+            ki.push("Figyelem: -o végű, mégis nőnem!")
+        elif szo.vegzodik("ción") or szo.vegzodik("sión")
+            ki.push("-ción / -sión: mindig nőnem; többesben elmarad az ékezet (-ciones).")
+        elif szo.vegzodik("dad") or szo.vegzodik("tad")
+            ki.push("-dad / -tad: mindig nőnem (la ciudad, la libertad).")
+        elif szo.vegzodik("z")
+            ki.push("-z végű szó többes száma: -ces (la vez → las veces).")
+    elif szofaj == "melléknév"
+        if es.vegzodik("o")
+            t := to(es, 1)
+            ki.push("Nőnem: " + t + "a · többes: " + es + "s / " + t + "as")
+            if tema != "számok, színek" and tema != "természet"
+                ki.push("Határozószó belőle: " + t + "amente")
+        elif es.vegzodik("e") or es.vegzodik("a")
+            ki.push("Hím- és nőnemben azonos.  Többes: " + es + "s")
+        elif es.vegzodik("or")
+            ki.push("Nőnem: " + es + "a · többes: " + es + "es / " + es + "as")
+        else
+            ki.push("Hím- és nőnemben azonos.  Többes: " + tobbes(es))
+        ki.push("Helye: általában a főnév után (una casa blanca, un coche rojo).")
+    elif szofaj == "határozószó" and es.vegzodik("mente")
+        ki.push("-mente: határozószó a melléknév nőnemű alakjából (rápida → rápidamente).")
+    elif szofaj == "elöljáró"
+        ki.push("Elöljárószó: utána a személyes névmás: mí, ti, él, ella (para mí, con él; de: conmigo, contigo).")
+    return ki
+
+# Főnév többes száma: magánhangzó után -s, mássalhangzó után -es, -z → -ces.
+pub fn tobbes(szo: string) -> string
+    if szo.vegzodik("z")
+        return to(szo, 1) + "ces"
+    if szo.vegzodik("ión")
+        return to(szo, 3) + "iones"
+    if szo.vegzodik("án") or szo.vegzodik("én") or szo.vegzodik("ín") or szo.vegzodik("ón") or szo.vegzodik("és") or szo.vegzodik("ús")
+        u := szo.szelet(len(szo) - 2, len(szo) - 1)
+        return to(szo, 2) + ekezet_nelkul(u) + szo.szelet(len(szo) - 1, len(szo)) + "es"
+    if szo == "examen"
+        return "exámenes"
+    if szo == "joven"
+        return "jóvenes"
+    if szo == "imagen"
+        return "imágenes"
+    if szo.vegzodik("is") or szo.vegzodik("us") or (szo.vegzodik("es") and len(szo) > 4)
+        return szo
+    if szo.vegzodik("a") or szo.vegzodik("e") or szo.vegzodik("i") or szo.vegzodik("o") or szo.vegzodik("u") or szo.vegzodik("é") or szo.vegzodik("á") or szo.vegzodik("ó")
+        return szo + "s"
+    return szo + "es"

@@ -1,0 +1,8 @@
+# hiba: 5:16: a horog argumentumának sorszáma 0 … 11 lehet, nem 12
+use bpf
+@bpf("lsm/file_permission")
+fn figyel(k: bpf.Lsm) -> int
+    a := k.arg(12)
+    return 0
+fn main()
+    x := 1

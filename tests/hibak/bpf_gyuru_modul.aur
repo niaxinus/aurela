@@ -1,0 +1,7 @@
+# hiba: 5:1: gyűrűpuffer csak BPF-programot (@bpf) tartalmazó modulban lehet
+use bpf
+packed record E
+    a: u32
+esemenyek: bpf.Gyuru[E] = bpf.gyuru(4096)
+fn main()
+    x := 1

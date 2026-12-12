@@ -1,0 +1,78 @@
+module jellemzok
+use math
+
+# A legutóbbi tickekből számolt bemenet a hálónak. Minden ártávolság L-ben (a címke
+# távolságában) mérve, és ±3-ra vágva, így a jellemzők nagyjából azonos nagyságrendűek.
+
+pub const DB = 10          # a jellemzők száma
+const ABLAK = 200          # ennyi tickre emlékszik
+const MIN_TICK = 101       # ennyi tick kell az első jellemzővektorhoz
+
+midek: [float] = []        # (bid + ask) / 2
+idok: [int] = []           # time_msc
+skala := 0.00025           # L árban: cimke_pont * point
+
+pub fn beallit(pont: float, cimke_pont: float)
+    skala = pont * cimke_pont
+    midek = []
+    idok = []
+
+pub fn hozzaad(ms: int, mid: float)
+    midek.push(mid)
+    idok.push(ms)
+    if len(midek) > ABLAK
+        midek.torol(0)
+        idok.torol(0)
+
+pub fn kesz() -> bool
+    return len(midek) >= MIN_TICK
+
+fn vag(x: float) -> float
+    return math.max(-3.0, math.min(3.0, x))
+
+fn hozam(n: int) -> float
+    u := len(midek) - 1
+    return vag((midek[u] - midek[u - n]) / skala)
+
+# A jellemzővektor (csak ha kesz()).
+pub fn szamol(spread: float) -> [float]
+    u := len(midek) - 1
+    x: [float] = []
+    # 1. lendület különböző távokon
+    x.push(hozam(1))
+    x.push(hozam(5))
+    x.push(hozam(20))
+    x.push(hozam(100))
+    # 2. a spread
+    x.push(vag(spread / skala))
+    # 3. tick-sűrűség: tickek az utolsó 5 mp-ben (20 tick ≈ 1.0)
+    most := idok[u]
+    db := 0
+    i := u
+    while i >= 0 and most - idok[i] <= 5000
+        db = db + 1
+        i = i - 1
+    x.push(vag(float(db) / 20.0))
+    # 4. volatilitás és az emelkedő tickek aránya az utolsó 50 tickben
+    s := 0.0
+    fel := 0
+    for j in 0..50
+        d := midek[u - j] - midek[u - j - 1]
+        s = s + math.abs(d)
+        if d > 0.0
+            fel = fel + 1
+    x.push(vag(s / 50.0 / skala * 5.0))
+    x.push(float(fel) / 25.0 - 1.0)
+    # 5. hol tart az ár az utolsó 100 tick sávjában (-1: alja, +1: teteje)
+    lo := midek[u]
+    hi := midek[u]
+    for j in 0..100
+        lo = math.min(lo, midek[u - j])
+        hi = math.max(hi, midek[u - j])
+    hely := 0.0
+    if hi > lo
+        hely = (midek[u] - lo) / (hi - lo) * 2.0 - 1.0
+    x.push(hely)
+    # 6. az előző tick óta eltelt idő (mp)
+    x.push(vag(float(most - idok[u - 1]) / 1000.0))
+    return x

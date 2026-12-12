@@ -1,0 +1,7 @@
+# hiba: 7:26: ez a függvény nem futtatható párhuzamosan: kiírás (print) (4. sor) (hívásláncon át: lambda0 → kiir)
+use io
+fn kiir(x: int) -> int
+    io.print(x)
+    return x
+fn main()
+    ys := [1, 2].par_map(x => kiir(x))

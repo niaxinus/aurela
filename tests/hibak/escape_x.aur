@@ -1,0 +1,3 @@
+# hiba: 3:11: a \x után két hexadecimális jegy jön, legfeljebb 7F (ASCII); más karakterhez: \u{...}
+fn main()
+    s := "\xff"

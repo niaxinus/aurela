@@ -1,0 +1,3 @@
+# saját modul a beépített `bpf` nevén (egy 2.0-s program is hívhatta így a sajátját)
+pub fn nev() -> string
+    return "a saját bpf modul"

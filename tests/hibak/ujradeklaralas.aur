@@ -1,0 +1,4 @@
+# hiba: 4:5: a(z) 'x' már deklarálva van (felülíráshoz: x = ...)
+fn main()
+    x := 1
+    x := 2

@@ -1,0 +1,4 @@
+# hiba: 2:1: extern függvény csak unsafe module-ban deklarálható (a fájl első sora: unsafe module <név>)
+extern "C" fn strlen(s: string) -> u64
+fn main()
+    return

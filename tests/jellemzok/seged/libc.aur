@@ -1,0 +1,65 @@
+# Biztonságos Aurela-felület néhány libc-függvényre: az unsafe module és az extern próbája.
+unsafe module libc
+use memoria
+
+extern "C" fn strlen(s: string) -> u64
+extern "C" fn abs(x: i32) -> i32
+extern "C" fn labs(x: int) -> int
+extern "C" fn getenv(nev: string) -> mutato
+extern "C" fn memcmp(a: bajtok, b: bajtok, n: u64) -> i32
+extern "C" fn toupper(c: i32) -> i32
+extern "C" fn atof(s: string) -> float
+extern "C" fn sqrtf(x: f32) -> f32
+extern "C" fn strtoul(s: string, veg: mutato, alap: i32) -> u64
+extern "C" fn isdigit(c: i32) -> i32
+
+pub fn hossz(s: string) -> int
+    return int(strlen(s))
+
+pub fn abszolut(x: i32) -> i32
+    return abs(x)
+
+pub fn abszolut_int(x: int) -> int
+    return labs(x)
+
+pub fn kornyezet(nev: string) -> string!
+    p := getenv(nev)
+    if p == memoria.null()
+        return hiba("nincs ilyen változó: " + nev)
+    return memoria.szoveg(p)
+
+pub fn egyezik(a: bajtok, b: bajtok) -> bool
+    if len(a) != len(b)
+        return false
+    return memcmp(a, b, u64(len(a))) == 0
+
+pub fn nagybetus(s: string) -> string
+    b := bajtok(s)
+    for i in 0..len(b)
+        b[i] = u8(toupper(i32(b[i])))
+    return b.szoveg() else => s
+
+pub fn gyok(x: f32) -> f32
+    return sqrtf(x)
+
+pub fn tizedes(s: string) -> float
+    return atof(s)
+
+# strtoul: a vég mutatója null, így a C nem ír vissza semmit
+pub fn szam(s: string) -> u64
+    return strtoul(s, memoria.null(), 10)
+
+pub fn szamjegy(c: string) -> bool
+    return isdigit(i32(bajtok(c)[0])) != 0
+
+# puffer: a C-memória írása és olvasása (a gép bájtsorrendjében, x86-on kis végű)
+pub fn puffer() -> bajtok
+    p := memoria.foglal(8)
+    memoria.ir_u32(p, 0x01020304)
+    memoria.ir_u8(memoria.eltol(p, 4), 0xFF)
+    b := memoria.olvas_bajtok(p, 5)
+    memoria.felszabadit(p)
+    return b
+
+pub fn null_szovege() -> string
+    return string(memoria.null())

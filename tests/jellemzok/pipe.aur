@@ -1,0 +1,24 @@
+# A |> pipe (3.5, Elixir): a bal oldal a jobb oldali hívás első argumentuma.
+use seged.geo as g
+
+fn duplaz(x: int) -> int
+    return x * 2
+
+fn osszead(a: int, b: int) -> int
+    return a + b
+
+test "pipe sima függvényre és láncban"
+    assert 5 |> duplaz() == 10
+    assert 5 |> duplaz |> osszead(1) == 11
+    assert 3 + 1 |> duplaz() == 8
+
+test "pipe beépített metódusra"
+    assert [3, 1, 2] |> rendez() == [1, 2, 3]
+    assert [1, 2, 3, 4] |> filter(x => x % 2 == 0) |> map(x => x * 10) == [20, 40]
+    assert "alma" |> nagybetus() == "ALMA"
+    assert [1, 2, 3] |> len() == 3
+
+test "pipe minősített függvényre"
+    p := g.Pont(x: 3.0, y: 4.0)
+    assert p |> g.hossz2() == 25.0
+    assert p |> g.hossz2 == 25.0

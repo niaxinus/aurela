@@ -1,0 +1,9 @@
+# hiba: 6:17: a(z) 'szur' BPF-programban nem használható: a futó folyamat adata (bpf.pid, bpf.uid)
+use bpf
+
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    u := bpf.uid()
+    return bpf.ATENGED
+fn main()
+    x := 1

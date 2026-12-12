@@ -1,0 +1,5 @@
+# hiba: 5:18: a(z) 'P.olvas' bájtsort (bajtok) vagy BPF-csomagot (bpf.Xdp) vár, nem 'int'
+packed record P
+    a: u8
+fn main()
+    p := P.olvas(5, 0) else => P(a: u8(0))

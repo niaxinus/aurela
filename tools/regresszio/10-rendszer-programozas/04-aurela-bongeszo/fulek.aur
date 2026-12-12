@@ -1,0 +1,95 @@
+module fulek
+
+# A nyitott fülek nyilvántartása. A fül azonosítóját a héj adja (FUL_NYILT),
+# az agy követi a sorrendet, az aktív fület és a fülek aktuális címét.
+
+pub record Ful
+    id: int
+    url: string
+    cim: string
+
+lista: [Ful] = []
+aktiv := -1
+bezartak: [string] = []          # a bezárt fülek címei (Ctrl+Shift+T)
+
+pub fn nyilt(id: int)
+    if index(id) < 0
+        lista.push(Ful(id: id, url: "", cim: ""))
+
+# A fül bezárása; a címét megjegyzi az újranyitáshoz.
+pub fn bezar(id: int)
+    i := index(id)
+    if i < 0
+        return
+    if lista[i].url != ""
+        bezartak.push(lista[i].url)
+        if len(bezartak) > 50
+            bezartak.torol(0)
+    lista.torol(i)
+
+pub fn betoltve(id: int, url: string, cim: string)
+    i := index(id)
+    if i < 0
+        return
+    f := lista[i]
+    f.url = url
+    f.cim = cim
+    lista[i] = f
+
+pub fn url_beall(id: int, url: string)
+    i := index(id)
+    if i >= 0
+        f := lista[i]
+        f.url = url
+        lista[i] = f
+
+pub fn cim_beall(id: int, cim: string)
+    i := index(id)
+    if i >= 0
+        f := lista[i]
+        f.cim = cim
+        lista[i] = f
+
+# A fül címe / oldalcíme, vagy "" ha nincs ilyen fül.
+pub fn url_of(id: int) -> string
+    i := index(id)
+    if i < 0
+        return ""
+    return lista[i].url
+
+pub fn cim_of(id: int) -> string
+    i := index(id)
+    if i < 0
+        return ""
+    return lista[i].cim
+
+pub fn aktival(id: int)
+    aktiv = id
+
+pub fn aktiv_id() -> int
+    return aktiv
+
+pub fn darab() -> int
+    return len(lista)
+
+# Az aktív fül melletti fül azonosítója (irany: +1 jobbra, -1 balra, körbe).
+pub fn szomszed(irany: int) -> int
+    n := len(lista)
+    if n == 0
+        return -1
+    i := index(aktiv)
+    if i < 0
+        return lista[0].id
+    return lista[(i + irany + n) % n].id
+
+# Az utoljára bezárt fül címe, vagy "" ha nincs ilyen.
+pub fn visszanyit() -> string
+    if len(bezartak) == 0
+        return ""
+    return bezartak.pop()
+
+fn index(id: int) -> int
+    for i, f in lista
+        if f.id == id
+            return i
+    return -1

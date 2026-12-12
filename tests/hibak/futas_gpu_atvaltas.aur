@@ -1,0 +1,11 @@
+# futás: futásidejű hiba (10. sor): átváltás: 30000001024 nem fér el a(z) i32 típusban
+use gpu
+use io
+
+fn main()
+    xs: [f32] = []
+    for i in 0..2000
+        xs.push(f32(i))
+    xs[1500] = f32(30000000000.0)
+    r := await gpu.map(xs, x => i32(x))
+    io.print(r[0])

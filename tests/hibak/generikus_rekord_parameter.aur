@@ -1,0 +1,5 @@
+# hiba: 5:8: a(z) 'Doboz' generikus rekord: add meg a típusparamétereit, pl. Doboz[int]
+record Doboz[T]
+    ertek: T
+fn main()
+    d: Doboz = Doboz(ertek: 1)

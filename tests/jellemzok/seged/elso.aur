@@ -1,0 +1,9 @@
+# Segédmodul az init blokk tesztjéhez: a beallitas modul függősége.
+module elso
+kesz := false
+
+init
+    kesz = true
+
+pub fn kesz_() -> bool
+    return kesz

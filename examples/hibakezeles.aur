@@ -1,0 +1,48 @@
+# Hibakezelés: T!, hiba(...), try, else
+use io (print)
+use fajl
+
+record Beallitas
+    nev: string
+    port: int
+
+fn port(s: string) -> int!
+    n := try s.levag().egesz()
+    if n < 1 or n > 65535
+        return hiba("érvénytelen port: " + string(n))
+    return n
+
+fn beallitas(sorok: [string]) -> Beallitas!
+    if len(sorok) < 2
+        return hiba("túl kevés sor")
+    p := try port(sorok[1])
+    return Beallitas(nev: sorok[0], port: p)
+
+fn ellenoriz(x: int) -> !
+    if x < 0
+        return hiba("negatív")
+
+async fn betolt(ut: string) -> string!
+    return try await fajl.olvas(ut)
+
+fn main()
+    print(port("8080"))
+    print(port("abc"))
+    print(port("70000"))
+    a := port(" 443 ") else e => 0
+    b := port("x") else e => -1
+    print(a + b)
+    print(beallitas(["szerver", "8080"]))
+    print(beallitas(["szerver"]))
+    ellenoriz(-5) else e => print("hiba: " + e)
+    ellenoriz(5) else e => print("ez nem fut le")
+    print("3.5".tort())
+    for s in ["1", "kettő", "3"]
+        n := s.egesz() else e =>
+            print("kihagyva: " + e)
+            continue
+        print(n * 10)
+    tartalom := await betolt("/nincs/ilyen.txt") else e =>
+        print(e.szelet(0, 26))
+        ""
+    print(len(tartalom))

@@ -1,0 +1,104 @@
+module main
+use io (print, sor)
+use ido
+use csatornak
+use lejatszo
+
+# RadioOne (radioone.hu) internetrádió-lejátszó.
+# Használat: aurela run main.aur [csatorna]     pl.: aurela run main.aur 4
+
+aktualis := 0       # a szóló csatorna száma (0: csend)
+utolso_cim := ""    # az utoljára kiírt dalcím
+
+fn menu()
+    print("")
+    print("  ── RadioOne · radioone.hu ──────────────────────────────")
+    for c in csatornak.LISTA
+        jel := "   "
+        if c.szam == aktualis
+            jel = " ▶ "
+        print(jel + string(c.szam) + "  " + c.nev + " – " + c.leiras)
+    print("")
+    print("  1–" + string(len(csatornak.LISTA)) + " csatorna   c most szól   s stop   l lista   q kilépés")
+    print("  (a parancs után Enter)")
+    print("")
+
+async fn hangol(szam: int)
+    c := csatornak.LISTA[szam - 1]
+    print("… hangolás: " + c.nev)
+    prog := await lejatszo.indit(csatornak.url(c)) else e =>
+        print("✖ hiba: " + e)
+        aktualis = 0
+        return
+    aktualis = szam
+    utolso_cim = ""
+    print("▶ szól: " + c.nev + "  (" + prog + ")")
+    await kiir_cim(true)
+
+# Kiírja az éppen szóló dalt; mindig = false esetén csak akkor, ha új dal jött.
+async fn kiir_cim(mindig: bool)
+    szam := aktualis
+    if szam == 0
+        if mindig
+            print("■ most nem szól semmi")
+        return
+    cim := await csatornak.most_szol(szam) else e =>
+        if mindig
+            print("  (a dal címe nem kérhető le: " + e + ")")
+        return
+    if szam != aktualis
+        return
+    if mindig or cim != utolso_cim
+        print("♪ " + cim)
+    utolso_cim = cim
+
+# Háttérfeladat: 20 másodpercenként új dalt és megszakadt lejátszást figyel.
+async fn figyel()
+    while true
+        await ido.var(20000)
+        if aktualis != 0 and not lejatszo.szol()
+            print("✖ a lejátszás megszakadt – válassz újra csatornát")
+            aktualis = 0
+        await kiir_cim(false)
+
+fn kilep()
+    lejatszo.leallit()
+    print("Viszlát!")
+    io.kilep(0)
+
+fn main()
+    menu()
+    figyelo := figyel()
+    args := io.argumentumok()
+    if len(args) > 0
+        n := args[0].egesz() else => 1
+        if n >= 1 and n <= len(csatornak.LISTA)
+            await hangol(n)
+    gyors_ures := 0
+    while true
+        t0 := ido.most()
+        be := (await sor()).levag().kisbetus()
+        # a bemenet vége (pl. Ctrl+D) azonnal visszatérő üres sorokként jelentkezik
+        if be == "" and ido.most() - t0 < 20
+            gyors_ures = gyors_ures + 1
+            if gyors_ures >= 5
+                kilep()
+            continue
+        gyors_ures = 0
+        if be == ""
+            continue
+        n := be.egesz() else => 0
+        if n >= 1 and n <= len(csatornak.LISTA)
+            await hangol(n)
+        elif be == "c"
+            await kiir_cim(true)
+        elif be == "s"
+            lejatszo.leallit()
+            aktualis = 0
+            print("■ leállítva")
+        elif be == "l" or be == "h" or be == "?"
+            menu()
+        elif be == "q" or be == "k" or be == "x"
+            kilep()
+        else
+            print("? ismeretlen parancs: " + be + "  (l: lista)")

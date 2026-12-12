@@ -1,0 +1,6 @@
+# hiba: 2:1: a(z) 'f' függvény nem minden ágon ad vissza értéket
+fn f(x: int) -> int
+    if x > 0
+        return 1
+fn main()
+    f(1)

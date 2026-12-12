@@ -1,0 +1,9 @@
+# hiba: 9:26: ez a függvény nem futtatható GPU-n: hibaérték (T!) (heapfoglalás) (6. sor)
+use gpu
+fn h(x: int) -> int!
+    return x
+fn f(x: int) -> int
+    v := h(x) else => 0
+    return v
+fn main()
+    a := gpu.map([1, 2], f)

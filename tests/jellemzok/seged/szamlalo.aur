@@ -1,0 +1,14 @@
+# Saját modulváltozóval bíró modul a modulonkénti zár próbájához (modulzar.aur).
+n := 0
+
+pub fn novel()
+    n = n + 1
+
+pub fn erteke() -> int
+    return n
+
+# visszahívás a hívó (magasabb sorszámú) moduljába, a saját zár tartása közben:
+# sorrenden kívüli zárigény, amelyet a futtatókörnyezet holtpont nélkül old fel
+pub fn novel_es_hiv(f: fn())
+    n = n + 1
+    f()

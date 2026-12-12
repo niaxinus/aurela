@@ -1,0 +1,6 @@
+# hiba: 3:14: a(z) '*' nem alkalmazható 'string' és 'int' típusra – szöveggé alakítás: string(x) (a(z) 'dupla[string]' példányában)
+fn dupla[T](x: T) -> T
+    return x * 2
+fn main()
+    a := dupla(3)
+    b := dupla("szó")

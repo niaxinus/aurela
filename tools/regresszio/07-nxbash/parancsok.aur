@@ -1,0 +1,131 @@
+module parancsok
+
+# A magyar parancsok táblázata. Ebből készül a bash-előtöltő (függvények, aliasok)
+# és a súgó, így a kettő sosem tér el egymástól.
+
+pub record Parancs
+    nev: string        # a magyar parancs neve
+    hasznalat: string  # paraméterek a súgóban
+    leiras: string     # mit csinál
+    bash: string       # a bash-megfelelő a súgóban
+    torzs: string      # a bash-függvény törzse (vagy az alias értéke)
+    alnev: bool        # alias (true) vagy függvény (false)
+
+pub record Csoport
+    cim: string
+    tagok: [Parancs]
+
+fn f(nev: string, hasznalat: string, leiras: string, bash: string, torzs: string) -> Parancs
+    return Parancs(nev: nev, hasznalat: hasznalat, leiras: leiras, bash: bash, torzs: torzs, alnev: false)
+
+fn a(nev: string, hasznalat: string, leiras: string, bash: string, ertek: string) -> Parancs
+    return Parancs(nev: nev, hasznalat: hasznalat, leiras: leiras, bash: bash, torzs: ertek, alnev: true)
+
+# Csak a súgóban szerepel (a törzse az alap.sh-ban van).
+fn k(nev: string, hasznalat: string, leiras: string, bash: string) -> Parancs
+    return Parancs(nev: nev, hasznalat: hasznalat, leiras: leiras, bash: bash, torzs: "", alnev: false)
+
+pub fn csoportok() -> [Csoport]
+    return [
+        Csoport(cim: "Mozgás", tagok: [
+            a("be", "[könyvtár]", "belépés egy könyvtárba (üresen: haza)", "cd", "cd"),
+            f("fel", "[n]", "n szinttel feljebb (alapból 1)", "cd ..", "local __nx_i=${1:-1} __nx_u=; while (( __nx_i-- > 0 )); do __nx_u+=../; done; cd \"${__nx_u:-.}\""),
+            a("haza", "", "a saját könyvtárba", "cd ~", "cd ~"),
+            a("vissza", "", "az előző könyvtárba", "cd -", "cd -"),
+            a("hol", "", "az aktuális könyvtár", "pwd", "pwd")]),
+        Csoport(cim: "Fájlok", tagok: [
+            a("lista", "[hely]", "részletes lista, rejtett fájlokkal", "ls -lah", "ls -lah --color=auto --group-directories-first"),
+            k("fa", "[hely]", "könyvtárfa", "tree"),
+            a("mutat", "<fájl>", "fájl kiírása", "cat", "cat"),
+            a("lapoz", "<fájl>", "lapozva olvasás", "less", "less -R"),
+            a("eleje", "<fájl>", "a fájl eleje", "head", "head"),
+            a("vege", "<fájl>", "a fájl vége", "tail", "tail"),
+            a("masol", "<mit> <hova>", "másolás (könyvtárat is), rákérdez", "cp -ri", "cp -riv"),
+            a("mozgat", "<mit> <hova>", "áthelyezés, rákérdez", "mv -i", "mv -iv"),
+            a("atnevez", "<régi> <új>", "átnevezés, rákérdez", "mv -i", "mv -iv"),
+            a("torol", "<mit>", "törlés (könyvtárat is), rákérdez", "rm -rI", "rm -rI"),
+            a("mappa", "<név>", "könyvtár létrehozása (szülőkkel)", "mkdir -p", "mkdir -pv"),
+            a("uj", "<fájl>", "üres fájl / időbélyeg frissítése", "touch", "touch"),
+            a("szimlink", "<cél> <név>", "szimbolikus link", "ln -s", "ln -sv"),
+            a("jog", "<mód> <fájl>", "jogosultság", "chmod", "chmod"),
+            a("tulaj", "<ki> <fájl>", "tulajdonos", "chown", "chown"),
+            f("meret", "[hely]", "könyvtár/fájl mérete", "du -sh", "du -sh \"${@:-.}\""),
+            a("tomorit", "<cél.tar.gz> <mit>", "tömörítés", "tar -czf", "tar -czvf"),
+            k("kibont", "<archívum>", "kibontás (tar, zip, gz, xz, zst, 7z…)", "tar -x / unzip"),
+            a("szerk", "<fájl>", "szerkesztés ($EDITOR, alapból nano)", "$EDITOR", "${VISUAL:-${EDITOR:-nano}}"),
+            f("megnyit", "<fájl|url>", "megnyitás a hozzárendelt programmal", "xdg-open", "setsid -f xdg-open \"$@\" >/dev/null 2>&1")]),
+        Csoport(cim: "Keresés és szöveg", tagok: [
+            a("keres", "<minta> [fájl]", "szöveg keresése", "grep", "grep --color=auto"),
+            f("talal", "<névrész>", "fájl keresése név alapján (több paraméterrel: find)", "find", "if (( $# == 1 )) && [[ $1 != -* ]]; then find . -iname \"*$1*\"; else find \"$@\"; fi"),
+            a("ir", "<szöveg>", "szöveg kiírása", "echo", "echo"),
+            a("kiir", "<formátum> …", "formázott kiírás", "printf", "printf"),
+            a("szamol", "<fájl>", "sorok, szavak, bájtok", "wc", "wc"),
+            a("rendez", "[fájl]", "sorba rendezés", "sort", "sort"),
+            a("egyedi", "[fájl]", "ismétlődő sorok kiszűrése", "uniq", "uniq"),
+            a("csere", "<s/mit/mire/> [fájl]", "szövegcsere", "sed", "sed"),
+            f("szamit", "<kifejezés>", "számológép, törttel is: szamit '2.5*4'", "awk", "awk \"BEGIN { print ($*) }\"")]),
+        Csoport(cim: "Rendszer", tagok: [
+            f("futok", "[minta]", "futó folyamatok (mintával szűrve)", "ps aux", "if (( $# > 0 )); then ps aux | grep -i --color=auto -- \"$1\" | grep -v -- 'grep -i'; else ps aux; fi"),
+            a("leallit", "<pid>", "folyamat leállítása", "kill", "kill"),
+            a("hely", "", "szabad lemezterület", "df -h", "df -h"),
+            a("memoria", "", "memória", "free -h", "free -h"),
+            a("ido", "", "dátum és idő", "date", "date"),
+            a("naptar", "", "naptár", "cal", "cal"),
+            a("ki", "", "a felhasználó neve", "whoami", "whoami"),
+            a("gep", "", "a gép és a rendszermag", "uname -a", "uname -a"),
+            a("letolt", "<url>", "letöltés fájlba", "curl -LO", "curl -fLO --progress-bar"),
+            a("var", "<mp>", "várakozás", "sleep", "sleep"),
+            a("tisztit", "", "képernyő törlése", "clear", "clear")]),
+        Csoport(cim: "Héj", tagok: [
+            f("valtozo", "[NÉV=érték]", "környezeti változó (üresen: mind)", "export", "if (( $# == 0 )); then export -p; else export \"$@\"; fi"),
+            a("felejt", "<NÉV>", "változó vagy függvény törlése", "unset", "unset"),
+            a("alnev", "[név='parancs']", "alias megadása / listázása", "alias", "alias"),
+            a("forras", "<fájl>", "szkript betöltése ebbe a héjba", "source", "source"),
+            a("frissit", "", "a ~/.nxshrc újratöltése", "source ~/.nxshrc", "source ~/.nxshrc"),
+            a("tipus", "<név>", "mi ez a parancs?", "type", "type"),
+            k("elozmeny", "[n | -c]", "az utolsó n parancs (-c: törlés)", "history"),
+            a("kilep", "[kód]", "kilépés a héjból", "exit", "exit"),
+            k("segitseg", "[parancs]", "ez a súgó", "help")])]
+
+pub fn mind() -> [Parancs]
+    xs: [Parancs] = []
+    for cs in csoportok()
+        for p in cs.tagok
+            xs.push(p)
+    return xs
+
+# A bash-előtöltő generált része: egy sor parancsonként.
+pub fn bash_definiciok() -> string
+    sorok: [string] = ["# --- magyar parancsok (a parancsok.aur-ból generálva) ---"]
+    for p in mind()
+        if p.torzs == ""
+            continue
+        if p.alnev
+            sorok.push("alias " + p.nev + "='" + p.torzs + "'")
+        else
+            sorok.push(p.nev + "() { " + p.torzs + "; }")
+    return sorok.osszefuz("\n") + "\n"
+
+fn igazit(s: string, szel: int) -> string
+    ki := s
+    while len(ki) < szel
+        ki = ki + " "
+    return ki
+
+# A súgó szövege (a `segitseg` ezt írja ki, a `segitseg <név>` ebben keres).
+pub fn sugo(verzio: string) -> string
+    sorok: [string] = []
+    sorok.push("nxsh " + verzio + " – niaxinus shell")
+    sorok.push("Minden bash-parancs és -szintaxis működik; ezek a magyar rövidítések mellé járnak.")
+    sorok.push("Csövekben, szkriptekben és nxsh -c alatt is használhatók.")
+    for cs in csoportok()
+        sorok.push("")
+        sorok.push(cs.cim + ":")
+        for p in cs.tagok
+            bal := p.nev
+            if p.hasznalat != ""
+                bal = bal + " " + p.hasznalat
+            sorok.push("  " + igazit(bal, 26) + " " + igazit(p.leiras, 52) + " (" + p.bash + ")")
+    sorok.push("")
+    sorok.push("Beállítások: ~/.nxshrc (bash-szintaxis)   Előzmények: ~/.nxsh_elozmeny")
+    return sorok.osszefuz("\n") + "\n"

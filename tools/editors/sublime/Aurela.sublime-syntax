@@ -1,0 +1,42 @@
+%YAML 1.2
+---
+# Aurela szintaxiskiemelés a Sublime Texthez
+name: Aurela
+file_extensions: [aur]
+scope: source.aurela
+contexts:
+  main:
+    - match: '#.*$'
+      scope: comment.line.number-sign.aurela
+    - match: '"'
+      scope: punctuation.definition.string.begin.aurela
+      push: string
+    - match: '\b(module|use|as|pub|const|record|enum|match|test|init|assert|unsafe|extern|packed|async|await|try|fn|return|if|elif|else|while|for|in|break|continue|and|or|not|cond|when)\b'
+      scope: keyword.control.aurela
+    - match: '\b(int|float|bool|string|atom|Task|Csatorna|u8|u16|u32|u64|i8|i16|i32|f32|bajtok|mutato)\b'
+      scope: storage.type.aurela
+    # atom (3.5): :ok (nem név vagy szám után)
+    - match: '(?<![\w)\]}"]):[A-Za-z_]\w*'
+      scope: constant.other.symbol.aurela
+    - match: '\b(true|false)\b'
+      scope: constant.language.aurela
+    - match: '\b(io|ido|fajl|math|gpu|bit|hiba|len)\b'
+      scope: support.function.builtin.aurela
+    # átirányítás: 2> / 2>> (a 2 itt nem szám)
+    - match: '\b2>>?'
+      scope: keyword.operator.aurela
+    - match: '\b(0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|[0-9][0-9_]*(\.[0-9]+)?([eE][+-]?[0-9]+)?)\b'
+      scope: constant.numeric.aurela
+    - match: '\b(\w+)(?=\()'
+      scope: variable.function.aurela
+    - match: '\|>|=>|->|:=|\.\.|==|!=|<=|>=|>>|[-+*/%<>=!]'
+      scope: keyword.operator.aurela
+  string:
+    - meta_scope: string.quoted.double.aurela
+    - match: '\\[nt\\"0]'
+      scope: constant.character.escape.aurela
+    - match: '"'
+      scope: punctuation.definition.string.end.aurela
+      pop: true
+    - match: '$'
+      pop: true

@@ -1,0 +1,399 @@
+module nyelvtan_chill
+use io (print)
+use math
+use konzol
+use adatbazis
+use eszperanto
+use hang
+use hallgat
+
+# Nyelvtan hallgatva (a chillout menüből): témánként
+#   1. magyar nyelvű magyarázat (felolvasva),
+#   2. a nyelvtani lecke saját példái eszperantóul és magyarul,
+#   3. sok további példamondat az adatbázisból, amelyek az adott jelenséget mutatják –
+#      elsőként azok, amelyekben a már tanult szavaid szerepelnek.
+# A mondatokat a program a szavak végződése / szólistája alapján válogatja ki (kod mező).
+
+record Tema
+    cim: string
+    lecke: int          # a nyelvtan tábla leckéje, ahonnan a saját példák jönnek
+    kod: string         # a mondatválogatás szabálya
+    szoveg: [string]    # felolvasásra írt magyarázat
+
+const TEMAK: [Tema] = [
+    Tema(cim: "Főnév és melléknév: -o és -a", lecke: 2, kod: "oa", szoveg: [
+        "Az eszperantóban a szó vége megmutatja a szófajt.",
+        "A főnév o betűre végződik, például domo, ház. A melléknév a betűre, például granda, nagy.",
+        "A melléknév számban és esetben is egyezik a főnévvel.",
+        "A példákban a mellékneveket és a főneveket kiemelve látod."]),
+    Tema(cim: "A tárgyeset: -n", lecke: 4, kod: "n", szoveg: [
+        "A tárgyat, vagyis azt, hogy kit, mit, az n végződés jelöli, mint a magyarban a t rag.",
+        "Ha a tárgy előtt melléknév áll, a melléknév is megkapja az n végződést.",
+        "Elöljárószó után és a lenni ige után nincs n, kivéve, ha irányt jelöl, vagyis hogy hová.",
+        "Ez a magyarok leggyakoribb hibája a vizsgán, ezért figyelj rá!"]),
+    Tema(cim: "Többes szám: -j", lecke: 2, kod: "j", szoveg: [
+        "A többes szám jele a j. A főnév és a hozzá tartozó melléknév is megkapja.",
+        "Ha tárgyeset is van, a sorrend: előbb j, utána n. Így lesz a végződés o j n, illetve a j n."]),
+    Tema(cim: "Jelen idő: -as", lecke: 6, kod: "as", szoveg: [
+        "Az ige nem ragozódik személy szerint: minden személyben ugyanaz az alakja.",
+        "Jelen időben a végződés: a s. Én tanulok, te tanulsz, ő tanul: mindháromban ugyanaz az ige.",
+        "Az alanyt viszont mindig ki kell tenni."]),
+    Tema(cim: "Múlt idő: -is", lecke: 6, kod: "is", szoveg: [
+        "Múlt időben az ige végződése: i s.",
+        "Tegnap voltam, tegnap tanultam, tegnap utaztunk: mindegyik i s végződésű."]),
+    Tema(cim: "Jövő idő: -os", lecke: 6, kod: "os", szoveg: [
+        "Jövő időben az ige végződése: o s.",
+        "Holnap leszek, holnap utazom, jövőre vizsgázom: mindegyik o s végződésű."]),
+    Tema(cim: "Feltételes mód: -us", lecke: 6, kod: "us", szoveg: [
+        "Feltételes módban az ige végződése: u s. Ez a magyar na, ne, nék végződésnek felel meg.",
+        "Udvarias kéréshez is ezt használjuk: tudna segíteni? Szeretnék egy kávét.",
+        "Ha mondatban a se, vagyis ha után is feltételes mód állhat."]),
+    Tema(cim: "Felszólító mód: -u", lecke: 6, kod: "u", szoveg: [
+        "Felszólító módban az ige végződése: u. Gyere, menjünk, üljön le!",
+        "A bonvolu jelentése: legyen szíves, kérem.",
+        "A ke kötőszó után is felszólító mód áll, ha kérést vagy kívánságot fejez ki."]),
+    Tema(cim: "Kérdés: ĉu és a ki-szavak", lecke: 7, kod: "kerdes", szoveg: [
+        "Az eldöntendő kérdést a csu szó vezeti be, a szórend nem változik.",
+        "A kiegészítendő kérdés ki kezdetű szóval indul: kio mi, kiu ki, kie hol, kiam mikor, kiel hogyan, kial miért, kiom mennyi."]),
+    Tema(cim: "Tagadás: ne", lecke: 7, kod: "ne", szoveg: [
+        "A tagadószó a ne, és a tagadott szó elé kerül.",
+        "Egy mondatban csak egy tagadószó lehet. Ha nenio vagy neniu, vagyis semmi vagy senki szerepel, akkor nem kell mellé ne."]),
+    Tema(cim: "Elöljárószók", lecke: 8, kod: "elolj", szoveg: [
+        "A magyar ragok helyett az eszperantóban elöljárószók állnak, a szó előtt.",
+        "En: ban, ben. Sur: rajta. Kun: val, vel. Al: hoz, hez, nak, nek. El: ból, ből. Por: ért, számára. Pri: ról, ről.",
+        "Utánuk alanyeset áll; tárgyeset csak akkor, ha irányt jelölnek."]),
+    Tema(cim: "Birtokos névmások és a sia", lecke: 5, kod: "birt", szoveg: [
+        "A birtokos névmás a személyes névmásból képződik, a végződéssel: mia az enyém, via a tiéd, nia a miénk.",
+        "Harmadik személyben, ha a birtok az alanyé, sia áll: Péter a saját anyját látogatja meg.",
+        "A birtokos névmás is egyezik a főnévvel: többes számban j, tárgyesetben n."]),
+    Tema(cim: "Fokozás: pli, plej", lecke: 9, kod: "fok", szoveg: [
+        "Középfok: pli, és utána ol, vagyis mint. Pli granda ol: nagyobb, mint.",
+        "Felsőfok: la plej. La plej bona: a legjobb.",
+        "Egyenlőség: tiel, kiel, vagyis olyan, mint. Rendhagyó fokozás nincs."]),
+    Tema(cim: "Tabellaszavak", lecke: 12, kod: "tab", szoveg: [
+        "A tabellaszavak egy táblázatba rendeződnek.",
+        "Az elejük jelentése: ki kérdő, ti mutató, i határozatlan, csi minden, neni tagadó.",
+        "A végük: o dolog, u személy, a minőség, e hely, am idő, el mód, al ok, om mennyiség.",
+        "Például kie hol, tie ott, csie mindenhol, nenie sehol."]),
+    Tema(cim: "Mellékmondatok", lecke: 13, kod: "mell", szoveg: [
+        "A ke jelentése: hogy. A vonatkozó névmás a kiu és a kiun: aki, amely, akit, amelyet.",
+        "Feltétel: se, ha. Ok: csar, mert. Ellentét: kvankam, bár.",
+        "Függő beszédben nincs időegyeztetés: a mellékmondat megtartja az eredeti idejét."]),
+    Tema(cim: "Szóképzés", lecke: 11, kod: "kepz", szoveg: [
+        "Az eszperantó ereje a szóképzés.",
+        "A mal előképző ellentétet jelent: bona jó, malbona rossz. A ge mindkét nemet: gepatroj, szülők.",
+        "Az in képző nőnemet jelöl, az ej helyet, az ist foglalkozást, az il eszközt.",
+        "Az ig képző valamivé tesz, az idzs valamivé válik."]),
+    Tema(cim: "Igenevek", lecke: 14, kod: "igenev", szoveg: [
+        "Az igenevek képzői: ant, int, ont cselekvő, és at, it, ot szenvedő jelentéssel.",
+        "Fermita: bezárt, zárva. La venonta semajno: a jövő hét. La pasinta jaro: a múlt év.",
+        "Alapfokon elég felismerni őket."]),
+    Tema(cim: "Idő, dátum, számok", lecke: 10, kod: "ido", szoveg: [
+        "Időpontnál a je la szerkezetet használjuk a sorszámnévvel: je la oka, nyolckor.",
+        "A sorszámnév a végződésű: unua első, dua második, tria harmadik.",
+        "A hét napjait tárgyesettel mondjuk, ha azt jelenti, mikor: lundon, hétfőn."])
+]
+
+const DB_PELDA = 8                 # adatbázisból vett példák száma témánként
+const SZUNET_MAGYARAZAT = 600
+const SZUNET_EO = 500
+const SZUNET_HU = 900
+const SZUNET_TEMA = 2000
+
+# ── Szavak felbontása, szótő ──
+
+fn szavak(mondat: string) -> [string]
+    return eszperanto.normal(mondat).darabol("")
+
+# A szó töve: tárgyeset- és többesjel, majd a szófaj- / igevégződés nélkül.
+fn to(szo: string) -> string
+    t := szo
+    if len(t) > 3 and t.vegzodik("n")
+        t = t.szelet(0, len(t) - 1)
+    if len(t) > 3 and t.vegzodik("j")
+        t = t.szelet(0, len(t) - 1)
+    if len(t) > 4 and (t.vegzodik("as") or t.vegzodik("is") or t.vegzodik("os") or t.vegzodik("us"))
+        return t.szelet(0, len(t) - 2)
+    if len(t) > 2
+        utolso := t[len(t) - 1]
+        if utolso == "o" or utolso == "a" or utolso == "e" or utolso == "i" or utolso == "u"
+            return t.szelet(0, len(t) - 1)
+    return t
+
+fn veg(szo: string, vegek: [string]) -> bool
+    for v in vegek
+        if szo.vegzodik(v)
+            return true
+    return false
+
+fn tabellaszavak() -> [string]
+    ki: [string] = []
+    for e in ["ki", "ti", "i", "ĉi", "neni"]
+        for v in ["o", "u", "a", "e", "am", "el", "al", "om", "es"]
+            ki.push(e + v)
+            if v == "o" or v == "u" or v == "a" or v == "e"
+                ki.push(e + v + "n")
+            if v == "u" or v == "a"
+                ki.push(e + v + "j")
+                ki.push(e + v + "jn")
+    return ki
+
+fn birtokosok() -> [string]
+    ki: [string] = []
+    for n in ["mi", "vi", "li", "ŝi", "ĝi", "ni", "ili", "si"]
+        for v in ["a", "aj", "an", "ajn"]
+            ki.push(n + v)
+    return ki
+
+const ELOLJAROK: [string] = ["en", "sur", "sub", "super", "apud", "antaŭ", "malantaŭ", "inter", "kun", "sen",
+    "al", "de", "el", "por", "pri", "pro", "ĝis", "post", "dum", "ĉe", "per", "tra", "ĉirkaŭ", "kontraŭ", "laŭ", "je"]
+const NEM_IGE_U: [string] = ["kiu", "tiu", "ĉiu", "neniu", "iu", "unu", "du", "plu", "ĉu"]
+const NEM_TARGY: [string] = ["kun", "nun", "en", "sen", "jen"]
+const SZEMELYES_N: [string] = ["min", "vin", "lin", "ŝin", "ĝin", "nin", "ilin", "sin"]
+const NEM_IGENEV: [string] = ["esperant", "salat", "tomat", "akurat", "kontant", "plant", "unulit"]
+const NEM_FONEV: [string] = ["halo", "ankaŭ", "hodiaŭ", "morgaŭ", "hieraŭ"]
+const SZAMOK: [string] = ["unu", "du", "tri", "kvar", "kvin", "ses", "sep", "ok", "naŭ", "dek", "cent", "mil",
+    "unua", "dua", "tria", "kvara", "kvina", "sesa", "sepa", "oka", "naŭa", "deka", "dekdua", "duono", "kvarono",
+    "horo", "horoj", "horojn", "kioma", "lundon", "mardon", "merkredon", "ĵaŭdon", "vendredon", "sabaton", "dimanĉon"]
+
+# A mondat azon szavai, amelyek a téma jelenségét mutatják (üres lista: nem illik a témához).
+fn illik(kod: string, mondat: string, tab: [string], birt: [string]) -> [string]
+    ki: [string] = []
+    sz := szavak(mondat)
+    if kod == "oa"
+        fonev := false
+        for w in sz
+            if len(w) >= 4 and veg(w, ["a", "aj", "an", "ajn"]) and not tab.tartalmaz(w) and not birt.tartalmaz(w)
+                ki.push(w)
+            elif len(w) >= 4 and veg(w, ["o", "oj", "on", "ojn"]) and not tab.tartalmaz(w) and not NEM_FONEV.tartalmaz(w)
+                fonev = true
+                ki.push(w)
+        if not fonev or len(ki) < 2
+            return []
+        return ki
+    for w in sz
+        jo := false
+        if kod == "n"
+            jo = (veg(w, ["on", "ojn", "an", "ajn", "un", "ujn"]) and len(w) >= 3 and not NEM_TARGY.tartalmaz(w)) or SZEMELYES_N.tartalmaz(w)
+        elif kod == "j"
+            jo = len(w) >= 3 and veg(w, ["oj", "ojn", "aj", "ajn", "uj", "ujn"]) and w != "kaj"
+        elif kod == "as" or kod == "is" or kod == "os" or kod == "us"
+            jo = len(w) >= 4 and w.vegzodik(kod) and w != "ĝis" and w != "plus"
+        elif kod == "u"
+            jo = len(w) >= 3 and w.vegzodik("u") and not NEM_IGE_U.tartalmaz(w)
+        elif kod == "kerdes"
+            jo = w == "ĉu" or (w.kezdodik("ki") and tab.tartalmaz(w))
+        elif kod == "ne"
+            jo = w == "ne" or w.kezdodik("neni")
+        elif kod == "elolj"
+            jo = ELOLJAROK.tartalmaz(w)
+        elif kod == "birt"
+            jo = birt.tartalmaz(w)
+        elif kod == "fok"
+            jo = w == "pli" or w == "plej" or w == "ol" or w == "malpli"
+        elif kod == "tab"
+            jo = tab.tartalmaz(w)
+        elif kod == "mell"
+            jo = w == "ke" or w == "ĉar" or w == "se" or w == "kvankam" or ((w == "kiu" or w == "kiun" or w == "kiuj" or w == "kie" or w == "kiam") and
+                mondat.kisbetus().tartalmaz(", " + w + " ") and not mondat.tartalmaz("?"))
+        elif kod == "kepz"
+            t := to(w)
+            jo = ((w.kezdodik("mal") and len(w) > 5) or (w.kezdodik("ge") and veg(w, ["oj", "ojn"])) or
+                (len(t) >= 5 and veg(t, ["ej", "ist", "il", "in", "iĝ", "ig"])))
+        elif kod == "igenev"
+            t := to(w)
+            jo = len(t) >= 6 and veg(t, ["ant", "int", "ont", "at", "it", "ot"]) and not NEM_IGENEV.tartalmaz(t) and veg(w, ["a", "aj", "an", "ajn", "e"])
+        elif kod == "ido"
+            jo = SZAMOK.tartalmaz(w)
+        if jo and not ki.tartalmaz(w)
+            ki.push(w)
+    if kod == "fok" and not (ki.tartalmaz("pli") or ki.tartalmaz("plej") or ki.tartalmaz("malpli"))
+        return []
+    if kod == "kerdes" and not mondat.tartalmaz("?")
+        return []
+    if kod == "ido" and not (ki.tartalmaz("horo") or ki.tartalmaz("kioma") or mondat.kisbetus().tartalmaz("je la"))
+        if len(ki) < 1
+            return []
+    return ki
+
+# A mondat kiírása: a téma szavai sárgával, a tanult szavak aláhúzva.
+fn kiemel(mondat: string, kiemelt: [string], tanult: {string: bool}) -> string
+    ki: [string] = []
+    for w in mondat.darabol(" ")
+        n := eszperanto.normal(w)
+        if kiemelt.tartalmaz(n)
+            ki.push(konzol.sarga(w))
+        elif n != "" and tanult.van(to(n))
+            ki.push(konzol.szin("4;36", w))
+        else
+            ki.push(konzol.kek(w))
+    return ki.osszefuz(" ")
+
+fn tanult_db(mondat: string, tanult: {string: bool}) -> int
+    db := 0
+    for w in szavak(mondat)
+        if len(w) >= 3 and tanult.van(to(w))
+            db = db + 1
+    return db
+
+record Pelda
+    eo: string
+    hu: string
+    kiemelt: [string]
+    tanult: int
+
+# A témához illő mondatok: előbb a tanult szavakat tartalmazók (a legtöbbet tartalmazók elöl),
+# aztán a többi, mindkét csoport véletlen sorrendben.
+fn valogat(t: Tema, mondatok: [[string]], tanult: {string: bool}, tab: [string], birt: [string]) -> [Pelda]
+    tanultas: [Pelda] = []
+    tobbi: [Pelda] = []
+    for m in mondatok
+        if len(m) < 2
+            continue
+        k := illik(t.kod, m[0], tab, birt)
+        if len(k) == 0
+            continue
+        p := Pelda(eo: m[0], hu: m[1], kiemelt: k, tanult: tanult_db(m[0], tanult))
+        if p.tanult > 0
+            tanultas.push(p)
+        else
+            tobbi.push(p)
+    ki: [Pelda] = []
+    # a több tanult szót tartalmazók előre (egyszerű, stabil kiválasztás csökkenő sorrendben)
+    for szint in [4, 3, 2, 1]
+        for p in tanultas
+            if len(ki) < DB_PELDA and ((szint == 4 and p.tanult >= 4) or p.tanult == szint)
+                ki.push(p)
+    for p in tobbi
+        if len(ki) < DB_PELDA
+            ki.push(p)
+    return ki
+
+async fn lecke_peldak(lecke: int) -> [[string]]
+    sorok := await adatbazis.lekerdez("SELECT replace(szoveg, char(10), '¶') FROM nyelvtan WHERE sorszam=" +
+        string(lecke)) else => []
+    ki: [[string]] = []
+    if len(sorok) == 0
+        return ki
+    for s in sorok[0][0].darabol("¶")
+        if s.kezdodik("> ") and s.tartalmaz(" — ")
+            t := s.szelet(2, len(s))
+            p := t.keres(" — ")
+            ki.push([t.szelet(0, p), t.szelet(p + 3, len(t))])
+    return ki
+
+# A lecke példái közül csak a témához illők (ha egy sem illik, mind) – kiemeléssel.
+fn lecke_szures(t: Tema, sajat: [[string]], tab: [string], birt: [string]) -> [Pelda]
+    illo: [Pelda] = []
+    mind: [Pelda] = []
+    for m in sajat
+        k := illik(t.kod, m[0], tab, birt)
+        p := Pelda(eo: m[0], hu: m[1], kiemelt: k, tanult: 0)
+        mind.push(p)
+        if len(k) > 0
+            illo.push(p)
+    if len(illo) > 0
+        return illo
+    return mind
+
+pub async fn indit()
+    konzol.torol()
+    konzol.cim("Nyelvtan hallgatva")
+    print("  Választott témánál: magyar magyarázat → a lecke példái → sok példamondat,")
+    print("  elsősorban a már tanult szavaidból. Eszperantóul, majd magyarul. Megállítás: Enter.")
+    print("")
+    for i, t in TEMAK
+        print("  " + konzol.jobbra(string(i + 1), 2) + ")  " + t.cim)
+    print("")
+    print("   " + konzol.sarga("0)  az összes téma sorban, körbe-körbe"))
+    print("")
+    v := await konzol.beker("  Választás (Enter: vissza): ")
+    if v == ""
+        return
+    n := v.egesz() else => -1
+    if n < 0 or n > len(TEMAK)
+        return
+    tanult_sorok := await adatbazis.lekerdez("SELECT s.eo FROM szavak s JOIN tanulas t ON t.szo_id=s.id") else => []
+    tanult: {string: bool} = {}
+    for m in tanult_sorok
+        w := m[0].kisbetus()
+        if not w.tartalmaz(" ") and len(w) >= 3
+            tanult[to(w)] = true
+    tab := tabellaszavak()
+    birt := birtokosok()
+
+    hallgat.kezd()
+    figyelo := hallgat.figyel()
+    elhangzott := 0
+    sorszam := 0
+    if n > 0
+        sorszam = n - 1
+    while not hallgat.leallitva()
+        t := TEMAK[sorszam]
+        mondatok := await adatbazis.lekerdez("SELECT eo, hu FROM mondatok ORDER BY random()") else => []
+        peldak := valogat(t, mondatok, tanult, tab, birt)
+        sajat := lecke_szures(t, await lecke_peldak(t.lecke), tab, birt)
+        elhangzott = elhangzott + await tema_lejatszas(t, sajat, peldak, tanult, len(tanult))
+        if n == 0
+            sorszam = (sorszam + 1) % len(TEMAK)
+        if not hallgat.leallitva()
+            await hallgat.szunet(SZUNET_TEMA)
+    await figyelo
+    hang.csend()
+    if elhangzott > 0
+        await adatbazis.vegrehajt("INSERT INTO naplo(ido,nap,mod,ertekeles) VALUES(unixepoch(),date('now','localtime'),'chill-nyelvtan'," +
+            string(elhangzott) + ");") else => print("")
+    konzol.torol()
+    konzol.cim("Nyelvtan hallgatva – vége")
+    print("  Meghallgatott példamondatok: " + konzol.felkover(string(elhangzott)))
+    print("")
+    await konzol.enter("  [Enter] vissza ")
+
+# Egy téma lejátszása; visszaadja az elhangzott példamondatok számát.
+async fn tema_lejatszas(t: Tema, sajat: [Pelda], peldak: [Pelda], tanult: {string: bool}, tanult_szavak: int) -> int
+    db := 0
+    konzol.torol()
+    konzol.cim("Nyelvtan hallgatva ♫  " + t.cim)
+    print(konzol.halvany("  [Enter] megállítás"))
+    print("")
+    if not await hallgat.mond("hu", t.cim.csere("-", "").csere("ĉu", "csu"), SZUNET_MAGYARAZAT)
+        return db
+    for s in t.szoveg
+        print("  " + s)
+        if not await hallgat.mond("hu", s, SZUNET_MAGYARAZAT)
+            return db
+    print("")
+    if len(sajat) > 0
+        print("  " + konzol.sarga("A lecke példái:"))
+        for m in sajat
+            print("    " + kiemel(m.eo, m.kiemelt, tanult))
+            if not await hallgat.mond("eo", m.eo.csere("-", ""), SZUNET_EO)
+                return db
+            print("      " + konzol.halvany(m.hu))
+            if not await hallgat.mond("hu", m.hu, SZUNET_HU)
+                return db
+            db = db + 1
+        print("")
+    if len(peldak) == 0
+        return db
+    cimke := "További példák a tanult szavaidból:"
+    if tanult_szavak == 0 or peldak[0].tanult == 0
+        cimke = "További példák:"
+    # ha a lista hosszú, a régebbi sorok kifutnak – új képernyő a további példáknak
+    konzol.torol()
+    konzol.cim("Nyelvtan hallgatva ♫  " + t.cim)
+    print(konzol.halvany("  [Enter] megállítás      ") + konzol.sarga("sárga") + konzol.halvany(": a téma szavai   ") +
+        konzol.szin("4;36", "aláhúzott") + konzol.halvany(": tanult szó"))
+    print("")
+    print("  " + konzol.sarga(cimke))
+    if not await hallgat.mond("hu", cimke, SZUNET_MAGYARAZAT)
+        return db
+    for p in peldak
+        print("    " + kiemel(p.eo, p.kiemelt, tanult))
+        if not await hallgat.mond("eo", p.eo, SZUNET_EO)
+            return db
+        print("      " + konzol.halvany(p.hu))
+        if not await hallgat.mond("hu", p.hu, SZUNET_HU)
+            return db
+        db = db + 1
+    return db

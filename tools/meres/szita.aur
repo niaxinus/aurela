@@ -1,0 +1,17 @@
+# Lista írása és olvasása indexszel: Eratoszthenész szitája.
+use io (print)
+
+fn main()
+    n := 6000000
+    szita: [bool] = []
+    for i in 0..n
+        szita.push(true)
+    db := 0
+    for i in 2..n
+        if szita[i]
+            db = db + 1
+            j := i * i
+            while j < n
+                szita[j] = false
+                j = j + i
+    print(db)

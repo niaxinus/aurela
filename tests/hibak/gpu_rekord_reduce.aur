@@ -1,0 +1,7 @@
+# hiba: 7:21: a(z) 'gpu.reduce' rekordlistán nem használható (a map és a zip igen)
+use gpu
+record P
+    a: int
+fn main()
+    xs := [P(a: 1)]
+    s := gpu.reduce(xs, P(a: 0), (p, q) => p)

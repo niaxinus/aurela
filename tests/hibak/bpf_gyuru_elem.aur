@@ -1,0 +1,8 @@
+# hiba: 3:14: a gyűrűpuffer eleme packed record legyen, nem 'int'
+use bpf
+g: bpf.Gyuru[int] = bpf.gyuru(4096)
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    return bpf.ATENGED
+fn main()
+    x := 1

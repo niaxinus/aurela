@@ -1,0 +1,6 @@
+# hiba: 2:2: ismeretlen jelölés: '@gyors' (létezik: @bpf("xdp"))
+@gyors
+fn f() -> int
+    return 1
+fn main()
+    x := f()

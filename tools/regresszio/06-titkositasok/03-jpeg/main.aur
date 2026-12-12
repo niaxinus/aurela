@@ -1,0 +1,390 @@
+module main
+use io (print, sor)
+use bit
+use fajl
+use ido
+use math
+use rendszer
+use seged
+use sha256
+use kulcs
+use veletlen
+use aes
+use utf8
+use transzform
+use huffman
+use jpeg
+use csomag
+
+# JPEG-titok – JPEG-szerű, veszteségmentes titkosító UTF-8 szöveges és bináris fájlokra.
+#
+#   nyílt ──► kódpontok/bájtok ──► 8×8 blokkok ──► egész Haar ──► cikcakk ──► DPCM + futáshossz
+#        ──► Huffman   (kulcsos: blokkcsere, előjel, titkos kódkiosztás)  ──► AES-256-CTR + HMAC
+#
+#   jpegtitok                                  interaktív menü
+#   jpegtitok titkosit <be> <ki> [-j jelszó]
+#   jpegtitok visszafejt <be> <ki> [-j jelszó]
+#   jpegtitok onteszt
+
+jelszo_arg := ""
+ures_sorok := 0
+
+fn sugo()
+    print("JPEG-titok – JPEG-szerű, veszteségmentes titkosító (UTF-8 és bináris)")
+    print("")
+    print("  titkosit   <be> <ki> [-j jelszó]   fájl titkosítása")
+    print("  visszafejt <be> <ki> [-j jelszó]   fájl visszafejtése")
+    print("  onteszt                            beépített tesztek")
+    print("  (argumentum nélkül: interaktív menü)")
+
+# ── bemenet ──────────────────────────────────────────────────────────────────
+
+async fn beolvas(kerdes: string) -> string
+    if kerdes != ""
+        print(kerdes)
+    t0 := ido.most()
+    s := await sor()
+    # a bemenet vége (Ctrl+D) azonnal visszatérő üres sorokként jelentkezik
+    if s == "" and ido.most() - t0 < 20
+        ures_sorok = ures_sorok + 1
+        if ures_sorok >= 5
+            print("")
+            print("(a bemenet véget ért)")
+            io.kilep(0)
+    else
+        ures_sorok = 0
+    return s.csere("\n", "")
+
+# Jelszó bekérése visszhang nélkül (stty -echo); ha -j-vel megadták, azt használja.
+async fn jelszo_beker(megerosit: bool) -> string!
+    if jelszo_arg != ""
+        return jelszo_arg
+    print("Jelszó (nem látszik gépeléskor):")
+    kod := await rendszer.futtat("stty", ["-echo"]) else => -1
+    j1 := await beolvas("")
+    j2 := j1
+    if megerosit
+        print("Jelszó még egyszer:")
+        j2 = await beolvas("")
+    if kod == 0
+        kod = await rendszer.futtat("stty", ["echo"]) else => -1
+    if j1 == ""
+        return hiba("üres jelszó")
+    if j1 != j2
+        return hiba("a két jelszó nem egyezik")
+    return j1
+
+# ── kiírás ───────────────────────────────────────────────────────────────────
+
+fn szazalek(a: int, b: int) -> string
+    if b == 0
+        return "–"
+    return string(math.kerekit(1000.0 * float(a) / float(b)) / 10.0) + " %"
+
+fn stat_kiir(s: jpeg.Statisztika)
+    mod := "bináris (bájtok)"
+    if s.mod == jpeg.MOD_UTF8
+        mod = "UTF-8 szöveg (" + string(s.szimbolumok) + " kódpont)"
+    print("  mód: " + mod)
+    print("  blokkok: " + string(s.blokkok) + " × 64,  nulla AC-együttható: "
+          + szazalek(s.nulla_ac, s.osszes_ac) + ",  EOB-vel záruló blokk: " + string(s.eob))
+    print("  Huffman-táblák: " + string(s.dc_szimb) + " DC + " + string(s.ac_szimb) + " AC szimbólum")
+    print("  entrópiakódolt folyam: " + string(s.folyam_bajt) + " bájt  (az eredeti "
+          + szazalek(s.folyam_bajt, s.bajtok) + "-a), belső csomag: " + string(s.belso_bajt) + " bájt")
+
+# ── titkosítás / visszafejtés ────────────────────────────────────────────────
+
+async fn titkosit_bajtok(adat: [int]) -> [int]!
+    jelszo := try await jelszo_beker(true)
+    jb := try await seged.szoveg_bajtjai(jelszo)
+    print("… só és IV sorsolása")
+    v := await veletlen.bajtok(csomag.SO_HOSSZ + csomag.IV_HOSSZ)
+    if v.harmonikus
+        print("  forrás: " + v.forras)
+    else
+        print("  ⚠ " + v.forras)
+    t0 := ido.most()
+    so := v.bajtok.szelet(0, csomag.SO_HOSSZ)
+    iv := v.bajtok.szelet(csomag.SO_HOSSZ, len(v.bajtok))
+    e := try csomag.titkosit(adat, jb, so, iv)
+    print("✔ JPEG-szerű kódolás | AES-256-CTR: " + string(len(adat)) + " → " + string(len(e.bajtok))
+          + " bájt  (" + string(ido.most() - t0) + " ms)")
+    stat_kiir(e.stat)
+    return e.bajtok
+
+async fn visszafejt_bajtok(cs: [int]) -> [int]!
+    jelszo := try await jelszo_beker(false)
+    jb := try await seged.szoveg_bajtjai(jelszo)
+    t0 := ido.most()
+    adat := try csomag.visszafejt(cs, jb)
+    print("✔ visszafejtve: " + string(len(cs)) + " → " + string(len(adat)) + " bájt  ("
+          + string(ido.most() - t0) + " ms; HMAC és SHA-256 lenyomat rendben, bitre azonos)")
+    return adat
+
+async fn fajl_titkosit(be: string, ki: string) -> !
+    adat := try await fajl.olvas_bajtok(be)
+    cs := try await titkosit_bajtok(adat)
+    try await fajl.ir_bajtok(ki, cs)
+    print("  mentve: " + ki)
+
+async fn fajl_visszafejt(be: string, ki: string) -> !
+    cs := try await fajl.olvas_bajtok(be)
+    adat := try await visszafejt_bajtok(cs)
+    try await fajl.ir_bajtok(ki, adat)
+    print("  mentve: " + ki)
+
+# ── önteszt ──────────────────────────────────────────────────────────────────
+
+hibak := 0
+
+fn jel(ok: bool) -> string
+    if ok
+        return "✔"
+    hibak = hibak + 1
+    return "✖"
+
+fn veletlen_lista(n: int, also: int, felso: int) -> [int]
+    ki: [int] = []
+    for i in 0..n
+        ki.push(math.veletlen_egesz(also, felso))
+    return ki
+
+fn hexa_v(s: string) -> [int]
+    return seged.hexabol(s) else => []
+
+async fn onteszt() -> bool
+    hibak = 0
+
+    print("AES-256 (FIPS-197 C.3) és AES-256-CTR (NIST SP 800-38A F.5.5):")
+    a1 := aes.kulcs_beallit(hexa_v("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"))
+    h1 := seged.hexa(aes.blokk(a1, hexa_v("00112233445566778899aabbccddeeff")))
+    print("  " + jel(h1 == "8ea2b7ca516745bfeafc49904b496089") + " blokk: " + h1)
+    a2 := aes.kulcs_beallit(hexa_v("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"))
+    ny := hexa_v("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
+                 + "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710")
+    h2 := seged.hexa(aes.ctr(a2, hexa_v("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"), ny))
+    print("  " + jel(h2 == ("601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c5"
+                            + "2b0930daa23de94ce87017ba2d84988ddfc9c58db67aada613c2dd08457941a6"))
+          + " CTR: 4 blokk egyezik")
+
+    print("HMAC-SHA256 (RFC 4231, 2. tesztvektor):")
+    hk := await seged.szoveg_bajtjai("Jefe") else => [0]
+    hu := await seged.szoveg_bajtjai("what do ya want for nothing?") else => [0]
+    h3 := seged.hexa(kulcs.hmac(hk, hu))
+    print("  " + jel(h3 == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843") + " " + h3)
+
+    print("Egész Haar-transzformáció oda-vissza (500 véletlen blokk, bájt- és kódpont-tartomány):")
+    rossz := 0
+    for k in 0..500
+        felso := 256
+        if k % 2 == 1
+            felso = 0x110000
+        b := veletlen_lista(64, 0, felso)
+        if transzform.vissza(transzform.elore(b)) != b
+            rossz = rossz + 1
+    print("  " + jel(rossz == 0) + " hibás blokk: " + string(rossz))
+    allando := transzform.elore([65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
+                                 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
+                                 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65,
+                                 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65, 65])
+    nemnulla := 0
+    for x in allando.szelet(1, 64)
+        if x != 0
+            nemnulla = nemnulla + 1
+    print("  " + jel(allando[0] == 65 and nemnulla == 0) + " egyforma blokk → csak DC (" + string(allando[0])
+          + "), 63 nulla AC")
+
+    print("UTF-8 (szigorú):")
+    szoveg := "Árvíztűrő tükörfúrógép – ő ű 😀 €"
+    sb := await seged.szoveg_bajtjai(szoveg) else => [0]
+    cps := utf8.dekodol(sb) else => [-1]
+    vissza := utf8.kodol(cps) else => [-2]
+    print("  " + jel(vissza == sb and len(cps) == len(szoveg)) + " " + string(len(sb)) + " bájt → "
+          + string(len(cps)) + " kódpont → vissza")
+    for rossz_b in [[0xC0, 0x80], [0xED, 0xA0, 0x80], [0xF4, 0x90, 0x80, 0x80], [0xE2, 0x82], [0xFF]]
+        r := utf8.dekodol(rossz_b) else => [-1]
+        print("  " + jel(r == [-1]) + " elutasítva: " + seged.hexa(rossz_b))
+
+    print("Huffman (kanonikus, kulcsos kiosztás) oda-vissza:")
+    gy: [int] = []
+    for i in 0..huffman.SZIMBOLUMOK
+        gy.push(0)
+    minta := veletlen_lista(3000, 0, 40)
+    for x in minta
+        gy[x * x % huffman.SZIMBOLUMOK] = gy[x * x % huffman.SZIMBOLUMOK] + 1
+    hh := huffman.hosszak(gy)
+    rang := kulcs.permutacio([7, 7, 7], huffman.SZIMBOLUMOK)
+    kd := huffman.kodok(hh, rang)
+    huffman.iro_kezd()
+    for x in minta
+        huffman.ir(kd[x * x % huffman.SZIMBOLUMOK], hh[x * x % huffman.SZIMBOLUMOK])
+    bsz := huffman.iro_bitszam()
+    folyam := huffman.iro_vege()
+    huffman.olvaso_kezd(folyam, bsz)
+    dk := huffman.dekodolo(hh, rang)
+    hfok := true
+    for x in minta
+        y := huffman.dekodol(dk) else => -1
+        if y != x * x % huffman.SZIMBOLUMOK
+            hfok = false
+            break
+    print("  " + jel(hfok) + " 3000 szimbólum, " + string(len(folyam)) + " bájt")
+
+    print("Teljes titkosítás → visszafejtés (bitre azonos?):")
+    jelszo := [0x74, 0x69, 0x74, 0x6B, 0x6F, 0x73]   # "titkos"
+    so := veletlen_lista(csomag.SO_HOSSZ, 0, 256)
+    iv := veletlen_lista(csomag.IV_HOSSZ, 0, 256)
+    kk := csomag.kulcsok(jelszo, so)
+    magyar := await seged.szoveg_bajtjai(("Egy szöveg, amely ismétlődik. Árvíztűrő tükörfúrógép. 😀\n").ismetel(40)) else => [0]
+    esetek: [[int]] = [[], [65], [0xC3, 0xA1], veletlen_lista(63, 0, 256), veletlen_lista(64, 0, 256),
+                       veletlen_lista(65, 0, 256), veletlen_lista(5000, 0, 256), veletlen_lista(3000, 0, 3),
+                       magyar]
+    nevek := ["üres", "1 bájt", "„á”", "63 véletlen bájt", "64 véletlen bájt", "65 véletlen bájt",
+              "5000 véletlen bájt", "3000 bájt 0..2", "magyar szöveg ×40"]
+    for i, adat in esetek
+        e := csomag.titkosit_kulccsal(adat, kk, so, iv) else hb =>
+            print("  ✖ " + nevek[i] + ": " + hb)
+            hibak = hibak + 1
+            continue
+        v := csomag.visszafejt(e.bajtok, jelszo) else hb =>
+            print("  ✖ " + nevek[i] + ": " + hb)
+            hibak = hibak + 1
+            continue
+        mod := "bin"
+        if e.stat.mod == jpeg.MOD_UTF8
+            mod = "utf8"
+        print("  " + jel(v == adat) + " " + nevek[i] + " [" + mod + "]: " + string(len(adat)) + " → "
+              + string(len(e.bajtok)) + " bájt (folyam: " + string(e.stat.folyam_bajt) + ")")
+
+    print("Kulcsos lépések (ugyanaz a szöveg, más jelszó → más belső kódolás):")
+    k2 := csomag.kulcsok([0x6D, 0x61, 0x73], so)
+    b1 := jpeg.kodol(magyar, kk.jpeg) else => jpeg.Kodolt(bajtok: [], stat: e_ures())
+    b2 := jpeg.kodol(magyar, k2.jpeg) else => jpeg.Kodolt(bajtok: [], stat: e_ures())
+    f1 := b1.bajtok.szelet(len(b1.bajtok) - b1.stat.folyam_bajt, len(b1.bajtok))
+    f2 := b2.bajtok.szelet(len(b2.bajtok) - b2.stat.folyam_bajt, len(b2.bajtok))
+    azonos := 0
+    for i in 0..math.min(len(f1), len(f2))
+        if f1[i] == f2[i]
+            azonos = azonos + 1
+    print("  " + jel(f1 != f2) + " a két bitfolyam eltér (azonos bájt: " + szazalek(azonos, math.min(len(f1), len(f2))) + ")")
+    rossz_kulcs := jpeg.dekodol(b1.bajtok, k2.jpeg) else => [-1]
+    print("  " + jel(rossz_kulcs != magyar) + " AES nélkül, rossz kulccsal sem jön vissza a szöveg")
+
+    print("Hibás jelszó és sérült adat:")
+    e3 := csomag.titkosit_kulccsal(magyar, kk, so, iv) else => csomag.Eredmeny(bajtok: [], stat: e_ures())
+    hj := csomag.visszafejt(e3.bajtok, [0x78]) else => [-1]
+    print("  " + jel(hj == [-1]) + " hibás jelszó elutasítva")
+    serult := e3.bajtok
+    serult[csomag.FEJ_HOSSZ + 10] = bit.valt(serult[csomag.FEJ_HOSSZ + 10], 2)
+    sv := csomag.visszafejt(serult, jelszo) else => [-1]
+    print("  " + jel(sv == [-1]) + " egy átbillentett bit a HMAC-en elbukott")
+
+    if hibak == 0
+        print("Minden teszt sikeres.")
+        return true
+    print(string(hibak) + " teszt hibás.")
+    return false
+
+fn e_ures() -> jpeg.Statisztika
+    return jpeg.Statisztika(mod: 0, bajtok: 0, szimbolumok: 0, blokkok: 0, nulla_ac: 0, osszes_ac: 0,
+                            eob: 0, dc_szimb: 0, ac_szimb: 0, folyam_bajt: 0, belso_bajt: 0)
+
+# ── interaktív menü ──────────────────────────────────────────────────────────
+
+fn menu()
+    print("")
+    print("  ── JPEG-titok  (veszteségmentes, UTF-8 + bináris) ────")
+    print("  1  szöveg titkosítása (hexa kimenet)")
+    print("  2  szöveg visszafejtése (hexa bemenet)")
+    print("  3  fájl titkosítása")
+    print("  4  fájl visszafejtése")
+    print("  5  önteszt")
+    print("  q  kilépés")
+    print("")
+
+async fn menupont(v: string) -> !
+    if v == "1"
+        s := await beolvas("Szöveg:")
+        b := try await seged.szoveg_bajtjai(s)
+        cs := try await titkosit_bajtok(b)
+        print("Titkosított (hexa):")
+        print(seged.hexa(cs))
+    elif v == "2"
+        h := await beolvas("Titkosított hexa szöveg:")
+        cs := try seged.hexabol(h)
+        b := try await visszafejt_bajtok(cs)
+        s := try await seged.bajtok_szovegge(b)
+        print("Szöveg:")
+        print(s)
+    elif v == "3"
+        be := await beolvas("Bemeneti fájl:")
+        ki := await beolvas("Kimeneti fájl (üres: " + be + ".jtk):")
+        if ki == ""
+            ki = be + ".jtk"
+        try await fajl_titkosit(be, ki)
+    elif v == "4"
+        be := await beolvas("Titkosított fájl:")
+        alap := be + ".ki"
+        if be.vegzodik(".jtk")
+            alap = be.szelet(0, len(be) - 4)
+            if fajl.letezik(alap)
+                alap = alap + ".ki"
+        ki := await beolvas("Kimeneti fájl (üres: " + alap + "):")
+        if ki == ""
+            ki = alap
+        try await fajl_visszafejt(be, ki)
+    elif v == "5"
+        ok := await onteszt()
+        if ok
+            return
+    else
+        print("? ismeretlen menüpont: " + v)
+
+async fn interaktiv()
+    menu()
+    while true
+        v := (await beolvas("Választás (1–5, m: menü, q: kilépés):")).levag().kisbetus()
+        if v == ""
+            continue
+        if v == "q" or v == "k" or v == "x"
+            print("Viszlát!")
+            return
+        if v == "m" or v == "?" or v == "h"
+            menu()
+            continue
+        await menupont(v) else e =>
+            print("✖ hiba: " + e)
+
+# ── parancssor ───────────────────────────────────────────────────────────────
+
+fn main()
+    nyers := io.argumentumok()
+    args: [string] = []
+    i := 0
+    while i < len(nyers)
+        if nyers[i] == "-j" and i + 1 < len(nyers)
+            jelszo_arg = nyers[i + 1]
+            i = i + 2
+        else
+            args.push(nyers[i])
+            i = i + 1
+
+    if len(args) == 0
+        await interaktiv()
+        return
+
+    parancs := args[0]
+    if parancs == "titkosit" and len(args) == 3
+        await fajl_titkosit(args[1], args[2]) else e =>
+            print("✖ hiba: " + e)
+            io.kilep(1)
+    elif parancs == "visszafejt" and len(args) == 3
+        await fajl_visszafejt(args[1], args[2]) else e =>
+            print("✖ hiba: " + e)
+            io.kilep(1)
+    elif parancs == "onteszt"
+        if not await onteszt()
+            io.kilep(1)
+    else
+        sugo()
+        io.kilep(1)

@@ -1,0 +1,49 @@
+# A bit modul: bitműveletek 64 bites egészeken (CPU-n és GPU-kernelben is)
+module main
+use io (print)
+use bit
+use gpu
+
+fn main()
+    x := 0b1011_0110
+    print(bit.szoveg(x, 8))
+    print(bit.szoveg(bit.es(x, 0x0F), 8))
+    print(bit.szoveg(bit.vagy(x, 0x0F), 8))
+    print(bit.szoveg(bit.kizaro(x, 0xFF), 8))
+    print(bit.nem(0))
+    print(bit.szoveg(bit.balra(x, 2), 12))
+    print(bit.jobbra(x, 3))
+    print(bit.jobbra(-1, 60))
+    print(bit.jobbra_elojeles(-16, 2))
+    print(bit.balra(1, 64))
+    print(bit.jobbra_elojeles(-5, 100))
+    print(bit.szoveg(bit.forgat_balra(x, 3, 8), 8))
+    print(bit.szoveg(bit.forgat_jobbra(x, 3, 8), 8))
+    print(bit.forgat_balra(x, -3, 8) == bit.forgat_jobbra(x, 3, 8))
+    print(bit.forgat_balra(1, 1, 64) == 2 and bit.forgat_jobbra(1, 1, 64) == bit.balra(1, 63))
+    print(bit.szamol(x))
+    print(bit.szamol(-1))
+    print(bit.van(x, 1))
+    print(bit.van(x, 0))
+    print(bit.van(x, 99))
+    print(bit.szoveg(bit.beallit(x, 0), 8))
+    print(bit.szoveg(bit.torol(x, 7), 8))
+    print(bit.szoveg(bit.valt(x, 2), 8))
+    print(bit.maszk(5))
+    print(bit.maszk(64) == -1 and bit.maszk(0) == 0)
+    e1 := bit.ertek("1011_0110") else e => -1
+    e2 := bit.ertek("0b11") else e => -1
+    print(e1 + e2)
+    print(bit.ertek("12"))
+    print(0xFF + 0o17 + 0b1)
+
+    # GPU-kernelben is: bájtok forgatása és kizáró vagy egy kulccsal
+    bajtok: [int] = []
+    for i in 0..5000
+        bajtok.push(i % 256)
+    kulcs := 0x5A
+    titkos := await gpu.map(bajtok, b => bit.kizaro(bit.forgat_balra(b, 3, 8), kulcs))
+    vissza := await gpu.map(titkos, b => bit.forgat_jobbra(bit.kizaro(b, kulcs), 3, 8))
+    print(vissza == bajtok)
+    print(titkos.szelet(0, 4))
+    print(await gpu.reduce(bajtok, 0, (a, b) => bit.kizaro(a, b)))

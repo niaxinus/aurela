@@ -1,0 +1,152 @@
+module seged
+use bit
+use math
+
+# Hexa átalakítás, bájtsorrend és számformázás.
+
+const HEXJEGYEK = "0123456789abcdef"
+
+# Bájtok kisbetűs hexa szövegként.
+pub fn hexa(b: [int]) -> string
+    darabok: [string] = []
+    for x in b
+        darabok.push(HEXJEGYEK[bit.jobbra(x, 4)] + HEXJEGYEK[bit.es(x, 15)])
+    return darabok.osszefuz("")
+
+# Hexa szöveg bájtokká (a szóközöket és sortöréseket kihagyja).
+pub fn hexabol(s: string) -> [int]!
+    ki: [int] = []
+    felso := -1
+    for ch in s.kisbetus()
+        if ch == " " or ch == "\n" or ch == "\t"
+            continue
+        j := HEXJEGYEK.keres(ch)
+        if j < 0
+            return hiba("érvénytelen hexa karakter: „" + ch + "”")
+        if felso < 0
+            felso = j
+        else
+            ki.push(felso * 16 + j)
+            felso = -1
+    if felso >= 0
+        return hiba("páratlan számú hexa jegy")
+    return ki
+
+# A Bitcoin a hash-eket megfordított bájtsorrendben írja ki ("000000…" eleje).
+pub fn megfordit(b: [int]) -> [int]
+    return b.megfordit()
+
+# Hexa szöveg megfordított bájtsorrendben (pl. egy blokkhash a szokásos alakjából).
+pub fn hexabol_forditva(s: string) -> [int]!
+    b := try hexabol(s)
+    return b.megfordit()
+
+pub fn hexa_forditva(b: [int]) -> string
+    return hexa(b.megfordit())
+
+# x a lista végére n bájton, little-endian sorrendben.
+pub fn le(b: [int], x: int, n: int) -> [int]
+    ki := b
+    for i in 0..n
+        ki.push(bit.es(bit.jobbra(x, 8 * i), 0xFF))
+    return ki
+
+# n bájtos little-endian szám a lista poz. helyétől.
+pub fn le_szam(b: [int], poz: int, n: int) -> int
+    x := 0
+    for i in 0..n
+        x = bit.vagy(x, bit.balra(b[poz + i], 8 * i))
+    return x
+
+pub fn osszefuz(a: [int], b: [int]) -> [int]
+    ki := a
+    for x in b
+        ki.push(x)
+    return ki
+
+# Szöveg (csak ASCII) bájtjai. Az Aurelában nincs karakterkód-függvény, ezért táblázatból.
+const ASCII = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
+
+pub fn ascii_bajtok(s: string) -> [int]
+    ki: [int] = []
+    for ch in s
+        j := ASCII.keres(ch)
+        if j < 0
+            ki.push(0x3F)     # '?'
+        else
+            ki.push(32 + j)
+    return ki
+
+# Egész szám ezres tagolással: 1234567 -> "1 234 567".
+pub fn tagol(x: int) -> string
+    if x < 0
+        return "-" + tagol(-x)
+    s := string(x)
+    ki := ""
+    n := len(s)
+    for i, ch in s.karakterek()
+        if i > 0 and (n - i) % 3 == 0
+            ki = ki + " "
+        ki = ki + ch
+    return ki
+
+# Tizedes tört pontosan d jegyre (d >= 0) kerekítve, ezres tagolás nélkül.
+pub fn tizedes(x: float, d: int) -> string
+    if x < 0.0
+        r := tizedes(-x, d)
+        if r.csere("0", "").csere(".", "") == ""
+            return r
+        return "-" + r
+    szorzo := 1
+    for i in 0..d
+        szorzo = szorzo * 10
+    n := int(math.kerekit(x * float(szorzo)))
+    egesz := n / szorzo
+    tort := n % szorzo
+    if d == 0
+        return tagol(egesz)
+    ts := string(tort)
+    while len(ts) < d
+        ts = "0" + ts
+    return tagol(egesz) + "." + ts
+
+# Dollárösszeg: legalább 2 tizedes, nagyon kicsi összegnél 3 értékes jegyig.
+pub fn dollar(x: float) -> string
+    a := math.abs(x)
+    if a >= 0.01 or a == 0.0
+        if x < 0.0
+            return "-$" + tizedes(a, 2)
+        return "$" + tizedes(a, 2)
+    d := 2
+    hatar := 0.01
+    while a < hatar * 100.0 and d < 30
+        d = d + 1
+        hatar = hatar / 10.0
+    if x < 0.0
+        return "-$" + tizedes(a, d)
+    return "$" + tizedes(a, d)
+
+# Nagy mennyiség SI-előtaggal: 1.5e9 -> "1.50 G".
+pub fn si(x: float) -> string
+    elotagok := ["", "k", "M", "G", "T", "P", "E", "Z", "Y"]
+    v := x
+    i := 0
+    while math.abs(v) >= 1000.0 and i < len(elotagok) - 1
+        v = v / 1000.0
+        i = i + 1
+    return tizedes(v, 2) + " " + elotagok[i]
+
+# Időtartam (másodperc) olvashatóan; nagyon nagy értéknél években.
+pub fn idotartam(mp: float) -> string
+    if mp < 120.0
+        return tizedes(mp, 1) + " mp"
+    if mp < 7200.0
+        return tizedes(mp / 60.0, 1) + " perc"
+    if mp < 172800.0
+        return tizedes(mp / 3600.0, 1) + " óra"
+    if mp < 63072000.0
+        return tizedes(mp / 86400.0, 1) + " nap"
+    ev := mp / 31557600.0
+    if ev < 1.0e15
+        return tizedes(ev, 0) + " év"
+    return string(ev) + " év"

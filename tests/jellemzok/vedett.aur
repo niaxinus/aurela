@@ -1,0 +1,112 @@
+# rendszer.vedett: a futásidejű hiba a védett feladatban nem állítja le a programot.
+use rendszer
+use ido
+
+szamlalo := 0
+
+async fn index(xs: [int], i: int) -> int
+    return xs[i]
+
+async fn oszt(a: int, b: int) -> int
+    return a / b
+
+async fn kulcs(m: {string: int}, k: string) -> int
+    return m[k]
+
+async fn szoveg() -> string
+    return "kész"
+
+async fn semmi_baj()
+    szamlalo = szamlalo + 0
+
+async fn hibat_ad(rossz: bool) -> int!
+    if rossz
+        return hiba("saját hiba")
+    return 7
+
+# modulváltozót módosít, majd a zár alatt hibázik
+async fn zar_alatt_hibazik() -> int
+    szamlalo = szamlalo + 1
+    xs := [1]
+    return xs[szamlalo + 10]
+
+fn szamlalo_erteke() -> int
+    return szamlalo
+
+async fn await_utan_hibazik() -> int
+    await ido.var(20)
+    xs: [int] = []
+    return xs.pop()
+
+async fn kulso() -> int
+    belso := await rendszer.vedett(index([1, 2], 9)) else e => -1
+    return belso * 10
+
+test "határon kívüli index"
+    uzenet := ""
+    v := await rendszer.vedett(index([1, 2, 3], 5)) else e =>
+        uzenet = e
+        -1
+    assert v == -1
+    assert uzenet.kezdodik("futásidejű hiba (8. sor): index a határon kívül: 5")
+
+test "nullával osztás és hiányzó kulcs"
+    a := ""
+    await rendszer.vedett(oszt(1, 0)) else e =>
+        a = e
+    assert a == "futásidejű hiba (11. sor): osztás nullával"
+    b := ""
+    await rendszer.vedett(kulcs({"x": 1}, "y")) else e =>
+        b = e
+    assert b.tartalmaz("nincs ilyen kulcs")
+
+test "sikeres eredmény"
+    h := await rendszer.vedett(oszt(7, 2)) else => -1
+    assert h == 3
+    sz := await rendszer.vedett(szoveg()) else => ""
+    assert sz == "kész"
+    jo := true
+    await rendszer.vedett(semmi_baj()) else =>
+        jo = false
+    assert jo
+
+test "a T! eredmény nem csomagolódik újra"
+    h := await rendszer.vedett(hibat_ad(false)) else => 0
+    assert h == 7
+    r := await rendszer.vedett(hibat_ad(true)) else => -1
+    assert r == -1
+    uz := ""
+    await rendszer.vedett(hibat_ad(true)) else e =>
+        uz = e
+    assert uz == "saját hiba"
+
+test "a zár a hiba után felszabadul, az addigi módosítás megmarad"
+    szamlalo = 0
+    await rendszer.vedett(zar_alatt_hibazik()) else => 0
+    await rendszer.vedett(zar_alatt_hibazik()) else => 0
+    assert szamlalo_erteke() == 2
+
+test "hiba await után (másik szálon is)"
+    u := ""
+    await rendszer.vedett(await_utan_hibazik()) else e =>
+        u = e
+    assert u == "futásidejű hiba (39. sor): pop() üres listán"
+
+test "egymásba ágyazva"
+    k := await rendszer.vedett(kulso()) else => 0
+    assert k == -10
+
+test "sok hiba egymás után"
+    db := 0
+    for i in 0..1000
+        await rendszer.vedett(index([], i)) else =>
+            db = db + 1
+    assert db == 1000
+
+test "egyszerre több védett feladat"
+    ts := [rendszer.vedett(index([1], 3)), rendszer.vedett(index([1, 2], 1)), rendszer.vedett(oszt(1, 0))]
+    eredmeny: [int] = []
+    for t in ts
+        x := await t else => -1
+        eredmeny.push(x)
+    assert eredmeny == [-1, 2, -1]

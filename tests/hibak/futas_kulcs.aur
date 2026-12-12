@@ -1,0 +1,4 @@
+# futás: futásidejű hiba (4. sor): nincs ilyen kulcs a szótárban: "b"
+fn main()
+    m := {"a": 1}
+    x := m["b"]

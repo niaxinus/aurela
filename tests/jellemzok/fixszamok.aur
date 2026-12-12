@@ -1,0 +1,162 @@
+# Fix szélességű számok: u8 … u64, i8 … i32, f32; túlcsordulás, körbefordulás, átváltás.
+use rendszer
+
+const PORT: u16 = 8080
+const MASZK: u8 = 0b1111_0000
+const NAGY: u64 = 0xFFFF_FFFF_FFFF_FFFF
+const KORBE: u8 = 250 +% 10
+
+record Fejlec
+    verzio: u8
+    hossz: u16
+    cim: u32
+
+async fn osszead_u8(a: u8, b: u8) -> u8
+    return a + b
+
+async fn szoroz_i16(a: i16, b: i16) -> i16
+    return a * b
+
+async fn kivon_u32(a: u32, b: u32) -> u32
+    return a - b
+
+async fn negal_i8(a: i8) -> i8
+    return -a
+
+async fn oszt_i32(a: i32, b: i32) -> i32
+    return a / b
+
+async fn atvalt_u8(x: int) -> u8
+    return u8(x)
+
+async fn atvalt_i8_float(x: float) -> i8
+    return i8(x)
+
+async fn atvalt_int_u64(x: u64) -> int
+    return int(x)
+
+fn hibaja(r: string) -> string
+    p := r.keres(": ")
+    return r.szelet(p + 2, len(r))
+
+test "literálok a várt típusban"
+    a: u8 = 255
+    b: i8 = -128
+    c: u64 = 0xFFFF_FFFF_FFFF_FFFF
+    d: i32 = -2147483648
+    assert a == 255
+    assert b == -128
+    assert c == NAGY
+    assert d < 0
+    assert PORT == 8080
+    assert MASZK == 240
+    assert KORBE == 4
+
+test "aritmetika és a literál a másik oldal típusát veszi fel"
+    x: u8 = 200
+    y := x + 55
+    assert y == 255
+    z := 1 + x
+    assert z == 201
+    h: i16 = -300
+    assert h * 100 == -30000
+    assert h / 7 == -42
+    assert h % 7 == -6
+    u: u32 = 7
+    assert u / 2 == 3
+    assert u % 4 == 3
+
+test "túlcsordulás: futásidejű hiba"
+    e := ""
+    await rendszer.vedett(osszead_u8(200, 100)) else h =>
+        e = h
+    assert hibaja(e) == "túlcsordulás: az eredmény nem fér el a(z) u8 típusban (körbeforduló művelet: +% -% *%)"
+    await rendszer.vedett(szoroz_i16(300, 200)) else h =>
+        e = h
+    assert e.tartalmaz("i16")
+    await rendszer.vedett(kivon_u32(1, 2)) else h =>
+        e = h
+    assert e.tartalmaz("u32")
+    await rendszer.vedett(negal_i8(-128)) else h =>
+        e = h
+    assert e.tartalmaz("i8")
+    await rendszer.vedett(oszt_i32(-2147483648, -1)) else h =>
+        e = h
+    assert e.tartalmaz("i32")
+    await rendszer.vedett(oszt_i32(5, 0)) else h =>
+        e = h
+    assert e.tartalmaz("osztás nullával")
+
+test "körbeforduló műveletek"
+    a: u8 = 250
+    assert a +% 10 == 4
+    b: u8 = 3
+    assert b -% 5 == 254
+    c: u8 = 16
+    assert c *% 17 == 16
+    d: i8 = 127
+    assert d +% 1 == -128
+    m: u64 = 0xFFFF_FFFF_FFFF_FFFF
+    assert m +% 1 == 0
+    n: u32 = 0x9E3779B9
+    assert n *% 5 == 0x1715609d
+    assert 9223372036854775807 +% 1 == -9223372036854775807 - 1
+
+test "összehasonlítás az előjel szerint"
+    nagy: u64 = 0x8000_0000_0000_0000
+    kicsi: u64 = 1
+    assert nagy > kicsi
+    assert string(nagy) == "9223372036854775808"
+    xs: [u64] = [nagy, kicsi, 42]
+    assert xs.rendez() == [1, 42, nagy]
+    neg: i8 = -1
+    assert neg < 0
+
+test "átváltás kiírva, tartomány-ellenőrzéssel"
+    assert u8(255) == 255
+    assert int(u8(7)) + 1 == 8
+    assert i8(-3.9) == -3
+    assert u16(65535.0) == 65535
+    assert int(f32(0.5)) == 0
+    assert float(i32(-5)) == -5.0
+    e := ""
+    await rendszer.vedett(atvalt_u8(256)) else h =>
+        e = h
+    assert hibaja(e) == "átváltás: 256 nem fér el a(z) u8 típusban"
+    await rendszer.vedett(atvalt_u8(-1)) else h =>
+        e = h
+    assert hibaja(e) == "átváltás: -1 nem fér el a(z) u8 típusban"
+    await rendszer.vedett(atvalt_i8_float(128.0)) else h =>
+        e = h
+    assert e.tartalmaz("nem fér el a(z) i8 típusban")
+    await rendszer.vedett(atvalt_int_u64(0xFFFF_FFFF_FFFF_FFFF)) else h =>
+        e = h
+    assert hibaja(e) == "átváltás: 18446744073709551615 nem fér el a(z) int típusban"
+
+test "f32: 32 bites pontosság"
+    a: f32 = 0.1
+    b: f32 = 0.2
+    assert string(a) == "0.1"
+    assert a + b == f32(0.3)
+    assert float(a) != 0.1
+    assert string(float(a)) == "0.100000001490116"
+    c: f32 = 16777216.0
+    assert c + 1.0 == c
+    assert string(f32(1)) == "1.0"
+    assert -a < 0.0
+
+test "listában, rekordban, szótárban"
+    xs: [u8] = [1, 2, 255]
+    xs.push(7)
+    assert xs == [1, 2, 255, 7]
+    assert string(xs) == "[1, 2, 255, 7]"
+    f := Fejlec(verzio: 4, hossz: 1500, cim: 0xC0A80001)
+    assert f.cim == 3232235521
+    assert string(f) == "Fejlec(verzio: 4, hossz: 1500, cim: 3232235521)"
+    m: {u16: string} = {}
+    m[80] = "http"
+    m[PORT] = "alt"
+    assert m[80] == "http"
+    assert m.kap(PORT, "") == "alt"
+    fs: [f32] = [0.5, 0.25]
+    assert string(fs) == "[0.5, 0.25]"

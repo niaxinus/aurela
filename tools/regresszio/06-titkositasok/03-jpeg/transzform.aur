@@ -1,0 +1,83 @@
+module transzform
+use bit
+
+# A JPEG 8×8-as DCT-jének veszteségmentes megfelelője: egész számú, pontosan megfordítható
+# 2D hullámtranszformáció (S-transzformáció, azaz egész Haar, három szinten – Mallat-elrendezés).
+#
+# A JPEG DCT-je lebegőpontos, és a kvantálás eldobja a kis együtthatókat: ez a veszteség forrása.
+# Itt minden lépés egész számokon fut, és lépésről lépésre visszafordítható, a kvantálás pedig
+# 1-es lépésköz (vagyis semmit nem dob el), így a visszafejtés bitre pontos.
+#
+# Egy pár (a, b) S-transzformációja:
+#   h = a − b                (magas frekvencia: a különbség)
+#   l = b + ⌊h / 2⌋          (alacsony frekvencia: ⌊(a + b) / 2⌋)
+# visszafelé:
+#   b = l − ⌊h / 2⌋,  a = b + h
+#
+# A blokk 64 eleme sorfolytonos 8×8-as mátrix (index = sor·8 + oszlop). Egy szint a bal felső
+# s×s-es részen előbb minden sort, aztán minden oszlopot transzformál; a szintek: 8, 4, 2.
+# Az eredmény bal felső eleme a blokk „DC” értéke (kb. az átlag), a többi „AC” együttható.
+
+pub const BLOKK = 64
+
+# A JPEG cikcakk sorrendje: ZIGZAG[k] a k. kiolvasott elem helye a sorfolytonos blokkban.
+pub const ZIGZAG: [int] = [
+     0,  1,  8, 16,  9,  2,  3, 10,
+    17, 24, 32, 25, 18, 11,  4,  5,
+    12, 19, 26, 33, 40, 48, 41, 34,
+    27, 20, 13,  6,  7, 14, 21, 28,
+    35, 42, 49, 56, 57, 50, 43, 36,
+    29, 22, 15, 23, 30, 37, 44, 51,
+    58, 59, 52, 45, 38, 31, 39, 46,
+    53, 60, 61, 54, 47, 55, 62, 63
+]
+
+fn fele(x: int) -> int
+    return bit.jobbra_elojeles(x, 1)       # ⌊x / 2⌋ negatív számra is
+
+# Egy s hosszú sor/oszlop előre: az x[kezd + k·lepes] elemeken (k = 0..s-1).
+fn elore_1d(x: [int], kezd: int, lepes: int, s: int) -> [int]
+    ki := x
+    fel := s / 2
+    for k in 0..fel
+        a := x[kezd + 2 * k * lepes]
+        b := x[kezd + (2 * k + 1) * lepes]
+        h := a - b
+        ki[kezd + k * lepes] = b + fele(h)
+        ki[kezd + (fel + k) * lepes] = h
+    return ki
+
+fn vissza_1d(x: [int], kezd: int, lepes: int, s: int) -> [int]
+    ki := x
+    fel := s / 2
+    for k in 0..fel
+        l := x[kezd + k * lepes]
+        h := x[kezd + (fel + k) * lepes]
+        b := l - fele(h)
+        ki[kezd + 2 * k * lepes] = b + h
+        ki[kezd + (2 * k + 1) * lepes] = b
+    return ki
+
+# 64 minta → 64 együttható (sorfolytonos, Mallat-elrendezés).
+pub fn elore(blokk: [int]) -> [int]
+    x := blokk
+    s := 8
+    while s >= 2
+        for r in 0..s
+            x = elore_1d(x, r * 8, 1, s)
+        for c in 0..s
+            x = elore_1d(x, c, 8, s)
+        s = s / 2
+    return x
+
+# 64 együttható → az eredeti 64 minta.
+pub fn vissza(egyutthatok: [int]) -> [int]
+    x := egyutthatok
+    s := 2
+    while s <= 8
+        for c in 0..s
+            x = vissza_1d(x, c, 8, s)
+        for r in 0..s
+            x = vissza_1d(x, r * 8, 1, s)
+        s = s * 2
+    return x

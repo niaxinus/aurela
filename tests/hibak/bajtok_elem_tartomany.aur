@@ -1,0 +1,4 @@
+# hiba: 4:12: a(z) 300 nem fér el a(z) u8 típusban (tartomány: 0..255)
+fn main()
+    b := bajtok(2)
+    b[0] = 300

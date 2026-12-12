@@ -1,0 +1,154 @@
+module tanulo
+use halo
+use beallitas
+
+# Online tanulás és a kereskedési kapu.
+#
+# Tanulás: minden mintavételkor eltesszük a jellemzővektort és az akkori középárat. A minta
+# akkor kap címkét, amikor a középár először eléri a +L (1) vagy -L (0) szintet; ha a
+# horizonton belül egyiket sem, elvész. Címkézéskor egy tanítólépés jön.
+#
+# Kapu: a 250 ms-onkénti minták erősen összefüggnek (ugyanazt az ármozgást látják), ezért a
+# jóslatok találati aránya félrevezető. Helyette virtuális (papír)kötéseket vezetünk: minden
+# jelre – egyszerre csak egyre – „nyitunk” a valódi bid/ask áron, SL/TP-vel, és a kapu az
+# utolsó lezárt virtuális kötések átlagos eredménye (pontban, a spreaddel együtt).
+
+record Fuggo
+    ido: int
+    mid: float
+    x: [float]
+
+record Virt
+    irany: int           # 0: nincs nyitott virtuális kötés
+    ar: float            # nyitóár (vételnél ask, eladásnál bid)
+    ido: int
+
+const MAX_FUGGO = 5000
+
+b := beallitas.ALAP
+pont := 0.00001
+l_ar := 0.00025                # L árban
+modell := halo.URES
+tanult := 0
+fuggok: [Fuggo] = []
+elvesztek := 0
+virt := Virt(irany: 0, ar: 0.0, ido: 0)
+virt_eredmenyek: [float] = []  # az utolsó lezárt virtuális kötések eredménye (pont)
+virt_osszes := 0
+
+pub fn beallit(be: beallitas.Beallitas, p: float, h: halo.Halo, t: int)
+    b = be
+    pont = p
+    l_ar = be.cimke_pont * p
+    modell = h
+    tanult = t
+    fuggok = []
+    elvesztek = 0
+    virt = Virt(irany: 0, ar: 0.0, ido: 0)
+    virt_eredmenyek = []
+    virt_osszes = 0
+
+pub fn josol(x: [float]) -> float
+    return halo.josol(modell, x)
+
+pub fn minta(ms: int, mid: float, x: [float])
+    if len(fuggok) >= MAX_FUGGO
+        fuggok.torol(0)
+    fuggok.push(Fuggo(ido: ms, mid: mid, x: x))
+
+# Az új tick alapján lezárja a függő mintákat (tanítással) és a virtuális kötést.
+pub fn frissit(ms: int, bid: float, ask: float)
+    mid := (bid + ask) / 2.0
+    maradek: [Fuggo] = []
+    for f in fuggok
+        if mid >= f.mid + l_ar
+            modell = halo.tanit(modell, f.x, 1.0, b.tanulasi_rata, b.l2)
+            tanult = tanult + 1
+        elif mid <= f.mid - l_ar
+            modell = halo.tanit(modell, f.x, 0.0, b.tanulasi_rata, b.l2)
+            tanult = tanult + 1
+        elif ms - f.ido > b.horizont_ms
+            elvesztek = elvesztek + 1
+        else
+            maradek.push(f)
+    fuggok = maradek
+    if virt.irany != 0
+        e := virt_eredmeny(bid, ask)
+        sl := float(beallitas.sl(b))
+        tp := float(beallitas.tp(b))
+        tartas := b.max_tartas_ms
+        if tartas <= 0
+            tartas = b.horizont_ms
+        if e >= tp
+            virt_lezar(tp)
+        elif e <= -sl
+            virt_lezar(-sl)
+        elif ms - virt.ido > tartas
+            virt_lezar(e)
+
+fn virt_eredmeny(bid: float, ask: float) -> float
+    if virt.irany > 0
+        return (bid - virt.ar) / pont
+    return (virt.ar - ask) / pont
+
+fn virt_lezar(e: float)
+    virt_eredmenyek.push(e)
+    if len(virt_eredmenyek) > b.virt_ablak
+        virt_eredmenyek.torol(0)
+    virt_osszes = virt_osszes + 1
+    virt = Virt(irany: 0, ar: 0.0, ido: 0)
+
+# Jel érkezett: virtuális kötés nyitása, ha nincs nyitott.
+pub fn virt_nyit(irany: int, ms: int, bid: float, ask: float)
+    if virt.irany != 0
+        return
+    ar := bid
+    if irany > 0
+        ar = ask
+    virt = Virt(irany: irany, ar: ar, ido: ms)
+
+# A modell megfordult: a virtuális kötés zárása a mostani áron (mint az éles kilépésnél).
+pub fn virt_zar(bid: float, ask: float)
+    if virt.irany != 0
+        virt_lezar(virt_eredmeny(bid, ask))
+
+pub fn virt_irany() -> int
+    return virt.irany
+
+pub fn virt_ido() -> int
+    return virt.ido
+
+pub fn virt_db() -> int
+    return len(virt_eredmenyek)
+
+pub fn virt_osszes_db() -> int
+    return virt_osszes
+
+pub fn virt_atlag() -> float
+    if len(virt_eredmenyek) == 0
+        return 0.0
+    s := 0.0
+    for e in virt_eredmenyek
+        s = s + e
+    return s / float(len(virt_eredmenyek))
+
+pub fn virt_nyero_arany() -> float
+    if len(virt_eredmenyek) == 0
+        return 0.0
+    db := 0
+    for e in virt_eredmenyek
+        if e > 0.0
+            db = db + 1
+    return float(db) / float(len(virt_eredmenyek))
+
+pub fn tanult_db() -> int
+    return tanult
+
+pub fn fuggo_db() -> int
+    return len(fuggok)
+
+pub fn elveszett_db() -> int
+    return elvesztek
+
+pub fn aktualis() -> halo.Halo
+    return modell

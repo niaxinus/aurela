@@ -1,0 +1,18 @@
+# Aszinkron feladatok: sok rövid feladat indítása és megvárása.
+use io (print)
+
+async fn kicsi(n: int) -> int
+    s := 0
+    for i in 0..n
+        s = s + i % 5
+    return s
+
+fn main()
+    osszeg := 0
+    for kor in 0..15
+        ts: [Task[int]] = []
+        for i in 0..1000
+            ts.push(kicsi(2000))
+        for t in ts
+            osszeg = osszeg + await t
+    print(osszeg)

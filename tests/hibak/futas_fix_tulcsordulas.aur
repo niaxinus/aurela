@@ -1,0 +1,6 @@
+# futás: futásidejű hiba (6. sor): túlcsordulás: az eredmény nem fér el a(z) u8 típusban (körbeforduló művelet: +% -% *%)
+use io
+fn main()
+    x: u8 = 200
+    n := len(io.argumentumok())
+    io.print(x + u8(n + 100))

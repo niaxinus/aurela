@@ -1,0 +1,7 @@
+# hiba: 3:1: ismeretlen BPF-programtípus: 'kprobe/do_sys_open' (létezik: "xdp", "tracepoint/<kategória>/<név>", "lsm/<horog>", "sched_ext/<visszahívás>")
+use bpf
+@bpf("kprobe/do_sys_open")
+fn figyel(tp: bpf.Tracepoint) -> int
+    return 0
+fn main()
+    x := 1

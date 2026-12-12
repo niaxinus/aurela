@@ -1,0 +1,249 @@
+module main
+use io (print)
+use fajl
+use math
+use rendszer
+use beallitas
+use protokoll
+use jellemzok
+use tanulo
+use halo
+use dontes
+
+# barrobot – minden új bar nyitásakor döntő, online tanuló MI.
+# Csatlakozáskor az EA elküldi az előzményeket (BAR ... KESZ); a robot ezeken előre haladva
+# végigtanul. Utána minden új barnál: a lezárt barból tanul, megjósolja az új bar irányát, és
+# csak akkor köt, ha a jóslat elég biztos, és a virtuális kötései jók.
+# A kimenetre csak protokollsor kerülhet; a napló LOG sorként az EA naplójába megy.
+
+b := beallitas.ALAP
+
+szimbolum := ""                # üres: még nem jött HELLO
+idosik := ""
+pont := 0.00001
+minlot := 0.01
+lotstep := 0.01
+maxlot := 100.0
+elo := false                   # az előzmények után: élő barok jönnek
+
+p := 0.5                       # jóslat a következő barra: P(emelkedő)
+mozgas_pont := 0.0             # átlagos |close − open| pontban
+sl_pont := 0
+tp_pont := 0
+elozmeny_db := 0
+
+poz_ticket := 0
+poz_irany := 0
+kotesek := 0
+nyero := 0
+eredmeny := 0.0
+
+fn kuld(s: string)
+    print(s)
+
+fn naplo(s: string)
+    print(protokoll.naplo(s))
+
+fn tizedes(x: float, jegy: int) -> string
+    szorzo := 1
+    for i in 0..jegy
+        szorzo = szorzo * 10
+    n := int(math.kerekit(math.abs(x) * float(szorzo)))
+    s := string(n / szorzo)
+    if jegy > 0
+        f := string(n % szorzo)
+        while len(f) < jegy
+            f = "0" + f
+        s = s + "." + f
+    if x < 0.0 and n != 0
+        s = "-" + s
+    return s
+
+fn szazalek(x: float) -> string
+    return tizedes(x * 100.0, 1) + "%"
+
+fn irany_nev(irany: int) -> string
+    if irany > 0
+        return "VÉTEL"
+    return "ELADÁS"
+
+fn modell_ut() -> string
+    return b.modell_mappa + "/modell_" + szimbolum + "_" + idosik + ".txt"
+
+fn lot_igazit(lot: float) -> float
+    l := lot
+    if lotstep > 0.0
+        l = math.lefele(lot / lotstep + 0.000001) * lotstep
+    return math.max(minlot, math.min(maxlot, l))
+
+fn virt_allapot() -> string
+    return ("virtuális kötések: " + string(tanulo.virt_db()) + " db, átlag "
+            + tizedes(tanulo.virt_atlag(), 1) + " pont, nyerő " + szazalek(tanulo.virt_nyero_arany()))
+
+fn szamsor(xs: [float]) -> string
+    return xs.map(v => string(v)).osszefuz(" ")
+
+async fn betolt(h: protokoll.Hello)
+    szimbolum = h.szimbolum
+    idosik = h.idosik
+    pont = h.pont
+    minlot = h.minlot
+    lotstep = h.lotstep
+    maxlot = h.maxlot
+    elo = false
+    elozmeny_db = 0
+    await rendszer.kimenet("mkdir", ["-p", b.modell_mappa]) else e => naplo("a modellmappa nem hozható létre: " + e)
+    ut := modell_ut()
+    modell := halo.uj(jellemzok.DB, b.rejtett)
+    tanult := 0
+    ido := 0
+    virt: [float] = []
+    if fajl.letezik(ut)
+        s := await fajl.olvas(ut) else e => ""
+        bt := halo.szovegbol(s) else e =>
+            naplo("a mentett modell hibás (" + e + "), újat kezdek")
+            halo.Betoltott(modell: modell, tanult: 0)
+        if bt.modell.n == jellemzok.DB and bt.modell.r == b.rejtett
+            modell = bt.modell
+            tanult = bt.tanult
+            for sor in s.darabol("\n")
+                if sor.kezdodik("UTOLSO ")
+                    ido = sor.szelet(7, len(sor)).levag().egesz() else => 0
+                elif sor.kezdodik("VIRT ")
+                    for t in sor.szelet(5, len(sor)).darabol("")
+                        v := t.tort() else => 0.0
+                        virt.push(v)
+            while len(virt) > b.virt_ablak
+                virt.torol(0)
+            naplo("modell betöltve: " + ut + " (" + string(tanult) + " tanult bar)")
+        elif bt.tanult > 0
+            naplo("a mentett modell mérete eltér, újat kezdek")
+    else
+        naplo("új modell: " + ut)
+    tanulo.beallit(b, pont, modell, tanult, ido, virt)
+    jellemzok.torol()
+
+async fn ment()
+    if szimbolum == ""
+        return
+    s := (halo.szovegge(tanulo.aktualis(), tanulo.tanult_db()) + "UTOLSO "
+          + string(tanulo.utolso_tanult_ido()) + "\nVIRT " + szamsor(tanulo.virt_lista()) + "\n")
+    await fajl.ir(modell_ut(), s) else e =>
+        naplo("a modell mentése nem sikerült: " + e)
+
+# Egy lezárt bar: tanulás, majd jóslat a következő barra (és virtuális kötés).
+fn bar_kezel(bar: protokoll.Bar)
+    if szimbolum == ""
+        return
+    if not elo
+        elozmeny_db = elozmeny_db + 1
+    tanulo.lezart_bar(bar)
+    jellemzok.hozzaad(bar)
+    if not jellemzok.kesz()
+        return
+    x := jellemzok.szamol(pont)
+    p = tanulo.josol(x)
+    mozgas_pont = jellemzok.atlag_mozgas(50) / pont
+    a := jellemzok.atr(14) / pont
+    sl_pont = math.max(1, int(b.sl_atr * a + 0.5))
+    tp_pont = math.max(1, int(b.tp_atr * a + 0.5))
+    j := dontes.ertekel(b, p, mozgas_pont, bar.spread, tanulo.tanult_db(), tanulo.virt_db(),
+                        tanulo.virt_atlag())
+    tanulo.uj_minta(x, j.jel, float(sl_pont), float(tp_pont))
+
+fn donts_kezel(d: protokoll.Donts)
+    if not elo or not tanulo.van_josolat()
+        naplo("új bar: nincs még jóslat (kevés bar)")
+        return
+    spread := (d.ask - d.bid) / pont
+    j := dontes.ertekel(b, p, mozgas_pont, spread, tanulo.tanult_db(), tanulo.virt_db(),
+                        tanulo.virt_atlag())
+    leiras := ("p=" + tizedes(p, 3) + ", biztosság " + szazalek(j.biztossag) + ", előny "
+               + tizedes(j.elony, 1) + " pont | " + virt_allapot())
+    if poz_irany != 0
+        if j.irany == poz_irany
+            naplo("új bar: tartom a(z) " + irany_nev(poz_irany) + " #" + string(poz_ticket)
+                  + " pozíciót | " + leiras)
+            return
+        kuld(protokoll.zaras(poz_ticket))
+        naplo("új bar: zárom #" + string(poz_ticket) + " (a bar véget ért)")
+    if j.irany != 0
+        kuld(protokoll.nyitas(j.irany, lot_igazit(b.lot), sl_pont, tp_pont, d.ido))
+        naplo("új bar: " + irany_nev(j.irany) + " | " + leiras + " | SL/TP " + string(sl_pont)
+              + "/" + string(tp_pont) + " pont")
+    else
+        naplo("új bar: kihagyom – " + j.ok + " | " + leiras)
+
+fn pozicio_kezel(pz: protokoll.Pozicio)
+    if pz.irany == 0 or pz.ticket == 0
+        poz_irany = 0
+        poz_ticket = 0
+        return
+    poz_ticket = pz.ticket
+    poz_irany = pz.irany
+
+fn deal_kezel(d: protokoll.Deal)
+    kotesek = kotesek + 1
+    if d.eredmeny > 0.0
+        nyero = nyero + 1
+    eredmeny = eredmeny + d.eredmeny
+    naplo("kötés lezárva #" + string(d.ticket) + ": " + tizedes(d.eredmeny, 2) + " | összesen "
+          + string(kotesek) + " kötés, " + string(nyero) + " nyerő, eredmény " + tizedes(eredmeny, 2))
+
+fn main()
+    be := beallitas.parancssorbol(io.argumentumok()) else e =>
+        if e == "sugo"
+            for s in beallitas.SUGO
+                print(s)
+            io.kilep(0)
+        print("hiba: " + e + " (súgó: --sugo)")
+        io.kilep(2)
+        return
+    b = be
+    while true
+        sor := await io.sor()
+        if sor == ""
+            break
+        s := sor.csere("\n", "")
+        pc := protokoll.parancs(s)
+        if pc == "BAR"
+            br := protokoll.bar(s) else e =>
+                naplo(e)
+                continue
+            bar_kezel(br)
+        elif pc == "DONTS"
+            d := protokoll.donts(s) else e =>
+                naplo(e)
+                continue
+            donts_kezel(d)
+            await ment()
+        elif pc == "POS"
+            pz := protokoll.pozicio(s) else e =>
+                naplo(e)
+                continue
+            pozicio_kezel(pz)
+        elif pc == "DEAL"
+            dl := protokoll.deal(s) else e =>
+                naplo(e)
+                continue
+            deal_kezel(dl)
+        elif pc == "PING"
+            kuld("PONG")
+        elif pc == "KESZ"
+            elo = true
+            naplo("előzmények feldolgozva: " + string(elozmeny_db) + " bar, tanult "
+                  + string(tanulo.tanult_db()) + " | " + virt_allapot() + " (ebből új: "
+                  + string(tanulo.virt_uj_db()) + ") | várom az új bart")
+            await ment()
+        elif pc == "HELLO"
+            h := protokoll.hello(s) else e =>
+                naplo(e)
+                continue
+            await ment()
+            await betolt(h)
+            naplo("Aurela barrobot kapcsolódva: " + h.szimbolum + " " + h.idosik + ", SL/TP "
+                  + tizedes(b.sl_atr, 1) + "/" + tizedes(b.tp_atr, 1) + " ATR, lot "
+                  + string(lot_igazit(b.lot)) + ", biztosság ≥ " + szazalek(b.biztos))
+        elif pc != ""
+            naplo("ismeretlen üzenet: " + s)
+    await ment()

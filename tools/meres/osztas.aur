@@ -1,0 +1,18 @@
+# Egész osztás és maradék szoros ciklusban (a nullaellenőrzés költsége itt látszik).
+use io (print)
+
+fn lnko(a: int, b: int) -> int
+    x := a
+    y := b
+    while y != 0
+        t := x % y
+        x = y
+        y = t
+    return x
+
+fn main()
+    osszeg := 0
+    for i in 1..3000
+        for j in 1..3000
+            osszeg = osszeg + lnko(i, j) + i / j
+    print(osszeg)

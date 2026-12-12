@@ -1,0 +1,5 @@
+# hiba: 5:10: extern függvény nem használható értékként; csomagold lambdába, pl. x => abs(x)
+unsafe module main
+extern "C" fn abs(x: i32) -> i32
+fn main()
+    f := abs

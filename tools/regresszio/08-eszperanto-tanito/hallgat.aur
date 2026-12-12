@@ -1,0 +1,41 @@
+module hallgat
+use io (print)
+use ido
+use hang
+
+# Közös vezérlés a „csak hallgasd” módokhoz: folyamatos felolvasás, amely Enterre azonnal leáll.
+#   kezd()        új menet (a leállítás-jelző törlése)
+#   figyel()      háttérfeladat: az első Enter (vagy a bemenet vége) leállítja a menetet;
+#                 a menet végén meg kell várni (await), addig ne kérj be mást
+#   mond(...)     felolvas, utána szünetet tart; hamis, ha le kell állni
+
+allj := false
+
+pub fn kezd()
+    allj = false
+
+pub fn leallitva() -> bool
+    return allj
+
+pub async fn figyel()
+    s := await io.sor()
+    allj = true
+    hang.csend()
+
+pub async fn szunet(ms: int) -> bool
+    eltelt := 0
+    while eltelt < ms and not leallitva()
+        await ido.var(100)
+        eltelt = eltelt + 100
+    return not leallitva()
+
+pub async fn mond(nyelv: string, szoveg: string, szunet_ms: int) -> bool
+    if leallitva()
+        return false
+    hang.mond(nyelv, szoveg)
+    while hang.szol() and not leallitva()
+        await ido.var(80)
+    if leallitva()
+        hang.csend()
+        return false
+    return await szunet(szunet_ms)

@@ -1,0 +1,53 @@
+# Átirányítás (Aurela 3.1) – mint a bash-ban, egy utasítás idejére:
+#   kif > "f"     a kimenet a fájlba (felülírja)
+#   kif >> "f"    a kimenet a fájl végére (hozzáfűz)
+#   kif < "f"     a bemenet a fájlból
+#   kif 2> "f"    a hibakimenet a fájlba (2>> : hozzáfűz)
+# Kifejezésen belül (x := a < b, if a > b) a < és a > továbbra is összehasonlítás.
+module main
+use io
+use fajl
+use rendszer
+
+fn jelentes(nevek: [string])
+    io.print("Résztvevők")
+    io.print("----------")
+    for i, n in nevek
+        io.print($"{i + 1}. {n}")
+
+fn naplo(uzenet: string)
+    io.hibat_ir("[napló] " + uzenet)
+
+# a standard bemenetet olvassa – hogy honnan, azt a hívó dönti el
+async fn nagybetus()
+    s := await io.sor()
+    while s != ""
+        io.print(s.nagybetus())
+        s = await io.sor()
+
+fn main()
+    mappa := "/tmp/aurela-pelda-" + string(rendszer.pid())
+    try fajl.uj_konyvtar(mappa)
+    jelentes_ut := mappa + "/jelentes.txt"
+    naplo_ut := mappa + "/naplo.txt"
+    nagy_ut := mappa + "/nagy.txt"
+
+    nevek := ["Anna", "Béla", "Cecília"]
+    jelentes(nevek) > jelentes_ut                        # új fájl
+    io.print($"Összesen: {len(nevek)} fő") >> jelentes_ut   # hozzáfűzve
+
+    naplo("indulás") 2> naplo_ut
+    naplo("a jelentés elkészült") 2>> naplo_ut
+
+    await nagybetus() < jelentes_ut > nagy_ut            # be- és kimenet egyszerre
+
+    # külső program is örökli az átirányítást
+    try await rendszer.futtat("sh", ["-c", "echo 'külső program: kész'"]) >> naplo_ut
+
+    io.print("Ez már a terminálon jelenik meg.")
+    for nev in ["jelentes.txt", "naplo.txt", "nagy.txt"]
+        io.print($"== {nev}")
+        tartalom := try await fajl.olvas(mappa + "/" + nev)
+        io.print(tartalom.levag())
+        try fajl.torol(mappa + "/" + nev)
+    try fajl.torol(mappa)

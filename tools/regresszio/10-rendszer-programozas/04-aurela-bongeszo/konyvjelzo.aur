@@ -1,0 +1,87 @@
+module konyvjelzo
+use fajl
+
+# Könyvjelzők: cím + oldalcím, szöveges fájlban (adatkönyvtár/konyvjelzo.tsv),
+# a felvétel sorrendjében.
+
+record Kj
+    url: string
+    cim: string
+
+lista: [Kj] = []
+fajlut := ""
+
+pub async fn betolt(konyvtar: string)
+    fajlut = konyvtar + "/konyvjelzo.tsv"
+    s := await fajl.olvas(fajlut) else => ""
+    for sor in s.darabol("\n")
+        m := sor.darabol("\t")
+        if len(m) >= 2
+            lista.push(Kj(url: m[0], cim: m[1]))
+
+pub async fn ment() -> !
+    sorok := lista.map(k => k.url + "\t" + k.cim)
+    try await fajl.ir(fajlut, sorok.osszefuz("\n") + "\n")
+
+pub fn van(url: string) -> bool
+    return index(url) >= 0
+
+# Könyvjelző fel / le; true, ha most került fel.
+pub fn valt(url: string, cim: string) -> bool
+    i := index(url)
+    if i >= 0
+        lista.torol(i)
+        return false
+    tiszta := cim.csere("\t", " ").csere("\n", " ").levag()
+    if tiszta == ""
+        tiszta = url
+    lista.push(Kj(url: url, cim: tiszta))
+    return true
+
+pub fn darab() -> int
+    return len(lista)
+
+# Az n-edik könyvjelző címe, vagy "" ha nincs ilyen.
+pub fn url_n(n: int) -> string
+    if n >= 0 and n < len(lista)
+        return lista[n].url
+    return ""
+
+# A Könyvjelzők menü tartalma (azonosító, felirat) párokként; "-" elválasztó.
+pub fn menu() -> [string]
+    m := ["kj_valt", "Könyvjelző be/ki (Ctrl+D)", "kj_oldal", "Összes könyvjelző (Ctrl+Shift+O)"]
+    if len(lista) > 0
+        m.push("")
+        m.push("-")
+    for i, k in lista
+        m.push("kj:" + string(i))
+        m.push(rovid(k.cim, 60))
+    return m
+
+pub fn html() -> string
+    r: [string] = []
+    r.push("<!doctype html><html lang=\"hu\"><head><meta charset=\"utf-8\"><title>Könyvjelzők</title>")
+    r.push("<style>body{font-family:sans-serif;max-width:900px;margin:2em auto;padding:0 1em;color:#222;background:#fafafa}")
+    r.push("h1{font-weight:300}ul{padding:0}li{list-style:none;padding:.4em 0;border-bottom:1px solid #eee;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}")
+    r.push("a{color:#1a5fb4;text-decoration:none}a:hover{text-decoration:underline}.url{color:#999;font-size:.85em;margin-left:.5em}")
+    r.push("@media(prefers-color-scheme:dark){body{background:#1e1e1e;color:#ddd}a{color:#78aeed}li{border-color:#333}}</style>")
+    r.push("</head><body><h1>Könyvjelzők</h1>")
+    r.push("<p>" + string(len(lista)) + " könyvjelző · felvétel és levétel: Ctrl+D az oldalon, vagy a ☆ a címsorban</p><ul>")
+    for k in lista
+        r.push("<li><a href=\"" + esc(k.url) + "\">" + esc(k.cim) + "</a><span class=\"url\">" + esc(k.url) + "</span></li>")
+    r.push("</ul></body></html>")
+    return r.osszefuz("\n")
+
+fn index(url: string) -> int
+    for i, k in lista
+        if k.url == url
+            return i
+    return -1
+
+fn rovid(s: string, n: int) -> string
+    if len(s) <= n
+        return s
+    return s.szelet(0, n - 1) + "…"
+
+fn esc(s: string) -> string
+    return s.csere("&", "&amp;").csere("<", "&lt;").csere(">", "&gt;").csere("\"", "&quot;")

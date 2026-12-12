@@ -1,0 +1,6 @@
+# hiba: 6:27: a(z) 'rendszer.vedett' egy async függvény hívását várja, pl. rendszer.vedett(munka(x)) – a feladatnak védetten kell indulnia
+use rendszer
+fn f() -> int
+    return 1
+fn main()
+    t := rendszer.vedett(f())

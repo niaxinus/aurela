@@ -1,0 +1,266 @@
+module main
+use io (print)
+use rendszer
+use konzol
+use adatbazis
+use tanulas
+use gyakorlas
+use nyelvtan
+use szotar
+use hang
+use chill
+
+# Spanyol alapfokú vizsgafelkészítő – konzolos program.
+#
+#   spanyol                 indítás (adatbázis: ~/.local/share/spanyol-tanito/spanyol.db)
+#   spanyol --db <fájl>     másik adatbázisfájl
+#   spanyol --sugo          súgó
+
+const VERZIO = "1.0.0"
+
+fn sugo()
+    print("spanyol " + VERZIO + " – spanyol alapfokú vizsgafelkészítő")
+    print("")
+    print("Használat:")
+    print("  spanyol                 indítás")
+    print("  spanyol --db <fájl>     másik SQLite-adatbázis használata")
+    print("  spanyol --csendes       felolvasás nélkül (erre az indításra)")
+    print("  spanyol --verzio        verzió")
+    print("  spanyol --sugo          ez a súgó")
+    print("")
+    print("Az alapértelmezett adatbázis: $XDG_DATA_HOME/spanyol-tanito/spanyol.db")
+    print("(általában ~/.local/share/spanyol-tanito/spanyol.db)")
+    print("")
+    print("Felolvasás: espeak-ng (spanyol és magyar hang). A szókártyánál: m = mondd újra,")
+    print("d = drill (a szó és a példamondatok spanyolul, majd magyarul).")
+
+async fn alap_db() -> string!
+    konyvtar := try await rendszer.kimenet("sh", ["-c", "printf '%s' \"${XDG_DATA_HOME:-$HOME/.local/share}/spanyol-tanito\""])
+    kod := try await rendszer.futtat("mkdir", ["-p", konyvtar])
+    if kod != 0
+        return hiba("nem hozható létre: " + konyvtar)
+    return konyvtar + "/spanyol.db"
+
+fn main()
+    args := io.argumentumok()
+    db := ""
+    csendes := false
+    i := 0
+    while i < len(args)
+        a := args[i]
+        if a == "--sugo" or a == "-h" or a == "--help"
+            sugo()
+            return
+        elif a == "--verzio" or a == "--version"
+            print("spanyol " + VERZIO)
+            return
+        elif a == "--csendes"
+            csendes = true
+        elif a == "--db" and i + 1 < len(args)
+            db = args[i + 1]
+            i = i + 1
+        else
+            print("Ismeretlen kapcsoló: " + a + "  (súgó: spanyol --sugo)")
+            io.kilep(2)
+        i = i + 1
+    await konzol.elokeszit()
+    van_sqlite := await rendszer.futtat("sh", ["-c", "command -v sqlite3 >/dev/null"]) else => 1
+    if van_sqlite != 0
+        print("A programhoz a sqlite3 parancs kell (Arch: pacman -S sqlite, Debian/Ubuntu: apt install sqlite3).")
+        io.kilep(1)
+    if db == ""
+        db = await alap_db() else e =>
+            print("Hiba: " + e)
+            io.kilep(1)
+            ""
+    betoltve := await adatbazis.megnyit(db) else e =>
+        print("Nem sikerült megnyitni az adatbázist (" + db + "): " + e)
+        io.kilep(1)
+        false
+    hang_be := await adatbazis.beallitas("hang", "1")
+    seb := await adatbazis.beallitas_szam("hang_sebesseg", 140)
+    await hang.elokeszit(hang_be == "1" and not csendes, seb)
+    if betoltve
+        n := await adatbazis.szam("SELECT count(*) FROM szavak") else => 0
+        print(konzol.zold("Tananyag betöltve: " + string(n) + " szó, mondatok és nyelvtani leckék."))
+    await fomenu()
+
+async fn fomenu()
+    while true
+        tema := await adatbazis.beallitas("tema", "")
+        napi := await adatbazis.beallitas_szam("napi_uj", 15)
+        esedekes := await tanulas.esedekes_db(tema)
+        ma_uj := await tanulas.mai_ujak()
+        sorozat := await sorozat_nap()
+        konzol.torol()
+        konzol.cim("Spanyol – felkészülés az alapfokú vizsgára")
+        uj_keret := napi - ma_uj
+        if uj_keret < 0
+            uj_keret = 0
+        info := ("  Ma: " + konzol.sarga(string(esedekes) + " ismétlendő") + " · " + konzol.kek(string(uj_keret) + " új szó") +
+            " · sorozat: " + konzol.zold(string(sorozat) + " nap"))
+        if tema != ""
+            info = info + " · téma: " + tema
+        print(info)
+        print("")
+        print("  1)  Szókártyák (ismétlés + új szavak)")
+        print("  2)  Mondatgyakorlás (fordítás)")
+        print("  3)  Vizsgateszt (feleletválasztós)")
+        print("  4)  Nyelvtan magyarul")
+        print("  5)  Szótár, keresés")
+        print("  6)  Saját szavak (felvétel, törlés)")
+        print("  7)  Statisztika")
+        print("  8)  Beállítások")
+        print("  9)  Chillout – csak hallgatás")
+        print("  0)  Kilépés")
+        print("")
+        v := await konzol.valaszt("  Választás: ", 9)
+        if v == 1
+            await tanulas.kor()
+        elif v == 2
+            await gyakorlas.mondatok()
+        elif v == 3
+            await gyakorlas.teszt()
+        elif v == 4
+            await nyelvtan.menu()
+        elif v == 5
+            await szotar.kereses()
+        elif v == 6
+            await szotar.kezeles()
+        elif v == 7
+            await statisztika()
+        elif v == 8
+            await beallitasok()
+        elif v == 9
+            await chill.indit()
+        elif v == 0
+            print("")
+            hang.csend()
+            print(konzol.kek("  ¡Adiós! ¡Mucha suerte en el examen! ") + konzol.halvany("(Viszlát! Sok sikert a vizsgán!)"))
+            return
+
+# Hány egymást követő napon tanultál (ma vagy tegnap bezárólag).
+async fn sorozat_nap() -> int
+    return await adatbazis.szam("WITH RECURSIVE n(d) AS (SELECT CASE WHEN EXISTS(SELECT 1 FROM naplo WHERE " +
+        "nap=date('now','localtime')) THEN date('now','localtime') ELSE date('now','localtime','-1 day') END " +
+        "UNION ALL SELECT date(d,'-1 day') FROM n WHERE EXISTS(SELECT 1 FROM naplo WHERE nap=date(d,'-1 day'))) " +
+        "SELECT CASE WHEN EXISTS(SELECT 1 FROM naplo WHERE nap=(SELECT d FROM n LIMIT 1)) THEN count(*) ELSE 0 END FROM n") else => 0
+
+async fn statisztika()
+    konzol.torol()
+    konzol.cim("Statisztika")
+    ossz := await adatbazis.szam("SELECT count(*) FROM szavak") else => 0
+    tanult := await adatbazis.szam("SELECT count(*) FROM tanulas") else => 0
+    megtanult := await adatbazis.szam("SELECT count(*) FROM tanulas WHERE intervallum >= 21") else => 0
+    ma := await adatbazis.szam("SELECT count(*) FROM naplo WHERE nap=date('now','localtime')") else => 0
+    het := await adatbazis.szam("SELECT count(*) FROM naplo WHERE nap >= date('now','localtime','-6 days')") else => 0
+    helyes := await adatbazis.szam("SELECT coalesce(sum(helyes),0) FROM tanulas") else => 0
+    hibas := await adatbazis.szam("SELECT coalesce(sum(hibas),0) FROM tanulas") else => 0
+    holnap := await adatbazis.szam("SELECT count(*) FROM tanulas WHERE esedekes <= unixepoch('now','+1 day')") else => 0
+    print("  Szavak összesen:        " + string(ossz))
+    print("  Már tanult szavak:      " + string(tanult) + "   " + konzol.sav(float(tanult) / float(ossz), 30) +
+        " " + konzol.szazalek(tanult, ossz))
+    print("  Megtanult (≥ 3 hét):    " + string(megtanult) + "   " + konzol.sav(float(megtanult) / float(ossz), 30) +
+        " " + konzol.szazalek(megtanult, ossz))
+    print("  Válaszok ma / 7 nap:    " + string(ma) + " / " + string(het))
+    print("  Kártyák pontossága:     " + konzol.szazalek(helyes, helyes + hibas) + konzol.halvany("  (" + string(helyes) +
+        " jó, " + string(hibas) + " nem tudtam)"))
+    print("  Holnapig esedékes:      " + string(holnap))
+    print("  Sorozat:                " + string(await sorozat_nap()) + " nap")
+    print("")
+    print("  " + konzol.sarga("Haladás témakörönként:"))
+    sorok := await adatbazis.lekerdez("SELECT s.tema, count(*), count(t.szo_id), sum(CASE WHEN t.intervallum >= 21 " +
+        "THEN 1 ELSE 0 END) FROM szavak s LEFT JOIN tanulas t ON t.szo_id=s.id GROUP BY s.tema ORDER BY min(s.id)") else => []
+    for m in sorok
+        n := m[1].egesz() else => 1
+        t := m[2].egesz() else => 0
+        print("    " + konzol.balra(m[0], 16) + konzol.sav(float(t) / float(n), 24) + " " +
+            konzol.jobbra(string(t), 3) + "/" + konzol.balra(string(n), 4) + konzol.halvany(" megtanult: " + m[3]))
+    print("")
+    vizsga := await adatbazis.lekerdez("SELECT count(*), coalesce(sum(ertekeles),0) FROM naplo WHERE mod='teszt'") else => []
+    if len(vizsga) > 0 and vizsga[0][0] != "0"
+        n := vizsga[0][0].egesz() else => 0
+        j := vizsga[0][1].egesz() else => 0
+        print("  Vizsgateszt-kérdések összesen: " + string(n) + ", helyes: " + konzol.szazalek(j, n))
+        print("")
+    await konzol.enter("  [Enter] vissza a menübe ")
+
+async fn beallitasok()
+    while true
+        napi := await adatbazis.beallitas_szam("napi_uj", 15)
+        irany := await adatbazis.beallitas("irany", "es-hu")
+        tema := await adatbazis.beallitas("tema", "")
+        irany_szoveg := "spanyol → magyar"
+        if irany == "hu-es"
+            irany_szoveg = "magyar → spanyol"
+        elif irany == "vegyes"
+            irany_szoveg = "vegyes"
+        tema_szoveg := tema
+        if tema == ""
+            tema_szoveg = "minden téma"
+        konzol.torol()
+        konzol.cim("Beállítások")
+        print("  1)  Napi új szavak száma:   " + konzol.kek(string(napi)))
+        print("  2)  Kártyák iránya:         " + konzol.kek(irany_szoveg))
+        print("  3)  Téma szűrése:           " + konzol.kek(tema_szoveg))
+        print("  4)  Haladás nullázása")
+        hang_szoveg := konzol.piros("nincs telepítve az espeak-ng") + konzol.halvany(" (Arch: pacman -S espeak-ng)")
+        if hang.elerheto()
+            hang_szoveg = konzol.kek("ki")
+            if hang.aktiv()
+                hang_szoveg = konzol.kek("be")
+        hang_seb := await adatbazis.beallitas_szam("hang_sebesseg", 140)
+        print("  5)  Felolvasás:             " + hang_szoveg)
+        print("  6)  Felolvasás sebessége:   " + konzol.kek(hang.sebesseg_nev(hang_seb)))
+        print("  0)  vissza")
+        print("")
+        print(konzol.halvany("  Adatbázis: " + adatbazis.fajlnev()))
+        print("")
+        v := await konzol.valaszt("  Választás: ", 6)
+        if v == 0
+            return
+        elif v == 1
+            n := await konzol.valaszt("  Napi új szavak (0-100): ", 100)
+            if n >= 0
+                await adatbazis.ment_beallitas("napi_uj", string(n)) else => print("")
+        elif v == 2
+            print("  1) spanyol → magyar   2) magyar → spanyol   3) vegyes")
+            n := await konzol.valaszt("  Irány: ", 3)
+            if n == 1
+                await adatbazis.ment_beallitas("irany", "es-hu") else => print("")
+            elif n == 2
+                await adatbazis.ment_beallitas("irany", "hu-es") else => print("")
+            elif n == 3
+                await adatbazis.ment_beallitas("irany", "vegyes") else => print("")
+        elif v == 3
+            temak := await szotar.temak()
+            print("   0) minden téma")
+            for i, t in temak
+                print("  " + konzol.jobbra(string(i + 1), 2) + ") " + konzol.balra(t[0], 16) + konzol.halvany(t[1] + " szó"))
+            n := await konzol.valaszt("  Téma: ", len(temak))
+            if n == 0
+                await adatbazis.ment_beallitas("tema", "") else => print("")
+            elif n > 0
+                await adatbazis.ment_beallitas("tema", temak[n - 1][0]) else => print("")
+        elif v == 4
+            if await konzol.igen("  " + konzol.piros("Minden tanulási adat törlődik (a szavak megmaradnak). Biztos?"), false)
+                await adatbazis.vegrehajt("DELETE FROM tanulas; DELETE FROM naplo;") else => print("")
+                print("  Nullázva.")
+                await konzol.enter("  [Enter] ")
+        elif v == 5
+            uj := not hang.aktiv()
+            hang.beallit(uj, hang_seb)
+            ertek_be := "0"
+            if uj
+                ertek_be = "1"
+                hang.mond("es", "¡Hola! Hablo español.")
+            await adatbazis.ment_beallitas("hang", ertek_be) else => print("")
+        elif v == 6
+            for j, nev in hang.SEBESSEG_NEVEK
+                print("  " + string(j + 1) + ") " + nev + konzol.halvany(" (" + string(hang.SEBESSEGEK[j]) + " szó/perc)"))
+            n := await konzol.valaszt("  Sebesség: ", len(hang.SEBESSEGEK))
+            if n > 0
+                uj_seb := hang.SEBESSEGEK[n - 1]
+                hang.beallit(hang.aktiv(), uj_seb)
+                await adatbazis.ment_beallitas("hang_sebesseg", string(uj_seb)) else => print("")
+                hang.mond("es", "¡Hola! ¿Qué tal estás?")

@@ -1,0 +1,26 @@
+# Async lambda és async függvény értékként: a hívás feladatot (Task) indít.
+use ido
+
+async fn duplaz(x: int) -> int
+    await ido.var(1)
+    return x * 2
+
+fn alkalmaz(f: fn(int) -> Task[int], x: int) -> Task[int]
+    return f(x)
+
+test "async lambda elkapott változóval"
+    szorzo := 3
+    f := async (x: int) =>
+        await ido.var(1)
+        return x * szorzo
+    assert await f(7) == 21
+    feladatok: [Task[int]] = []
+    for i in 0..4
+        feladatok.push(f(i))
+    assert await ido.mind(feladatok) == [0, 3, 6, 9]
+
+test "async függvény értékként"
+    g := duplaz
+    assert await g(21) == 42
+    assert await alkalmaz(duplaz, 5) == 10
+    assert await alkalmaz(async x => x + 1, 5) == 6

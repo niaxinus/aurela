@@ -1,0 +1,56 @@
+# Elixirből átvett elemek (3.5): atomok, ennes-minta, őrfeltétel (when), cond, |> pipe
+module main
+use io (print)
+
+record Termek
+    nev: string
+    ar: int
+
+# az Elixir {:ok, érték} / {:hiba, ok} stílusa: atom + ennes
+fn keres(raktar: {string: int}, nev: string) -> (atom, int)
+    if raktar.van(nev)
+        return (:ok, raktar[nev])
+    return (:nincs, 0)
+
+fn leir(eredmeny: (atom, int)) -> string
+    match eredmeny
+        (:ok, 0) => return "elfogyott"
+        (:ok, db) when db < 5 => return $"kevés ({db} db)"
+        (:ok, db) => return $"van ({db} db)"
+        (:nincs, _) => return "nincs ilyen termék"
+        _ => return "ismeretlen"
+
+fn kategoria(ar: int) -> atom
+    cond
+        ar < 500 => return :olcso
+        ar < 5000 => return :kozepes
+        _ => return :draga
+
+fn draga(t: Termek) -> bool
+    return kategoria(t.ar) == :draga
+
+fn nevek(ts: [Termek]) -> [string]
+    return ts.map(t => t.nev)
+
+fn main()
+    raktar := {"alma": 12, "körte": 3, "szilva": 0}
+    for nev in ["alma", "körte", "szilva", "dinnye"]
+        print($"{nev}: {leir(keres(raktar, nev))}")
+
+    # atom: a neve az értéke – kiírva a neve, listában :név alakban
+    allapot := :kesz
+    print(allapot)
+    print([:olcso, :kozepes, :draga])
+    print(allapot == atom("kesz"))
+
+    # atom szótárkulcsként
+    arak := {:olcso: 0, :kozepes: 0, :draga: 0}
+    termekek := [Termek(nev: "toll", ar: 300), Termek(nev: "könyv", ar: 4500), Termek(nev: "laptop", ar: 350000), Termek(nev: "füzet", ar: 450)]
+    for t in termekek
+        k := kategoria(t.ar)
+        arak[k] = arak[k] + 1
+    print(arak)
+
+    # pipe: a bal oldal a jobb oldali hívás első argumentuma
+    print(termekek |> filter(draga) |> nevek())
+    print(termekek |> map(t => t.ar) |> rendez() |> map(a => a / 100))

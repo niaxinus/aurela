@@ -1,0 +1,86 @@
+# C++-szerű aszinkron (3.5, std::async / std::future): async(f, …), get, wait, wait_for, kesz.
+use ido
+
+szamlalo := 0
+
+fn duplaz(x: int) -> int
+    return x * 2
+
+fn osszead(a: int, b: int) -> int
+    return a + b
+
+fn lassu(ms: int) -> int
+    ido.var(ms).wait()
+    return ms
+
+async fn async_duplaz(x: int) -> int
+    await ido.var(1)
+    return x * 2
+
+fn semmi_ad(x: int)
+    szamlalo = szamlalo + x
+
+fn hibas(x: int) -> int!
+    if x < 0
+        return hiba("negatív")
+    return x
+
+# sima (nem async) függvény, amely blokkolva vár egy feladatra
+fn osszegez(xs: [int]) -> int
+    feladatok: [Task[int]] = []
+    for x in xs
+        feladatok.push(async(duplaz, x))
+    s := 0
+    for t in feladatok
+        s = s + t.get()
+    return s
+
+test "async(f, …) sima függvénnyel és get()"
+    t := async(duplaz, 21)
+    assert t.get() == 42
+    assert t.get() == 42
+    assert async(osszead, 2, 3).get() == 5
+
+test "get() sima függvényben és lambdában"
+    assert osszegez([1, 2, 3]) == 12
+    f := (x: int) => async(duplaz, x).get() + 1
+    assert f(5) == 11
+
+test "async(…) lambdával, függvényértékkel, async függvénnyel"
+    assert async(x => x * 10, 4).get() == 40
+    g := osszead
+    assert async(g, 1, 1).get() == 2
+    assert async(async_duplaz, 8).get() == 16
+    assert await async(duplaz, 1) == 2
+
+test "halasztott indítás"
+    h := async(:halasztott, osszead, 2, 3)
+    assert not h.kesz()
+    assert not h.wait_for(10)
+    assert h.get() == 5
+    assert h.kesz()
+    azonnal := async(:azonnal, duplaz, 1)
+    assert azonnal.get() == 2
+
+test "wait, wait_for, kesz"
+    w := async(lassu, 300)
+    assert not w.wait_for(10)
+    assert w.wait_for(5000)
+    assert w.kesz()
+    v := async(lassu, 20)
+    v.wait()
+    assert v.kesz()
+
+test "semmi eredményű és hibás függvény"
+    t := async(semmi_ad, 5)
+    t.wait()
+    assert szamlalo >= 5
+    r := async(hibas, -1).get() else e =>
+        assert e == "negatív"
+        0
+    assert r == 0
+    assert try async(hibas, 7).get() == 7
+
+test "ido.mind vegyes feladatokkal"
+    ts := [async(duplaz, 1), async(:halasztott, duplaz, 2), async_duplaz(3)]
+    assert await ido.mind(ts) == [2, 4, 6]

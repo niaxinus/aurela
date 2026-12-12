@@ -1,0 +1,8 @@
+# hiba: 5:17: a(z) 'bpf.Utemezo' típusnak nincs 'hossz' metódusa (van: arg(i) – a visszahívás i. argumentuma, globalis_sorba(), helyi_sorba() – az enqueue-ban)
+use bpf
+@bpf("sched_ext/enqueue")
+fn f(k: bpf.Utemezo) -> int
+    n := k.hossz()
+    return 0
+fn main()
+    x := 1

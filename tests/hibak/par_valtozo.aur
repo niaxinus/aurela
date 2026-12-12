@@ -1,0 +1,4 @@
+# hiba: 4:23: a(z) 'par_map' függvénye lambda vagy nevesített függvény lehet (nem változóban tárolt érték)
+fn main()
+    f := (x: int) => x + 1
+    ys := [1].par_map(f)

@@ -1,0 +1,7 @@
+# hiba: 7:26: ez a függvény nem futtatható GPU-n: modulváltozó használata (5. sor)
+use gpu
+n := 1
+fn f(x: int) -> int
+    return x + n
+fn main()
+    a := gpu.map([1, 2], f)

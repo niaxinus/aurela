@@ -1,0 +1,7 @@
+# hiba: 4:1: a @bpf("xdp") függvény egyetlen paramétere bpf.Xdp típusú (pl. fn szur(k: bpf.Xdp) -> int)
+use bpf
+@bpf("xdp")
+fn szur(n: int) -> int
+    return 2
+fn main()
+    x := 1

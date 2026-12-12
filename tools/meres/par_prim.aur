@@ -1,0 +1,18 @@
+# Párhuzamos filter: prímek 3 000 000 alatt próbaosztással (a munka elemenként egyenetlen).
+use io (print)
+
+fn prim(n: int) -> bool
+    if n < 2
+        return false
+    d := 2
+    while d * d <= n
+        if n % d == 0
+            return false
+        d = d + 1
+    return true
+
+fn main()
+    xs: [int] = []
+    for i in 0..3000000
+        xs.push(i)
+    print(len(xs.par_filter(prim)))

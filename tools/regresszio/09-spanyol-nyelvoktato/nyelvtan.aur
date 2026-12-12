@@ -1,0 +1,80 @@
+module nyelvtan
+use io (print)
+use konzol
+use adatbazis
+
+# Nyelvtani leckék olvasása (a szöveg az adatbázis nyelvtan táblájából jön).
+
+const OLDAL = 22
+
+pub async fn menu()
+    while true
+        leckek := await adatbazis.lekerdez("SELECT sorszam, cim FROM nyelvtan ORDER BY sorszam") else e =>
+            print(konzol.piros("Adatbázis-hiba: " + e))
+            return
+        konzol.torol()
+        konzol.cim("Nyelvtan magyarul")
+        for l in leckek
+            print("  " + konzol.jobbra(l[0], 2) + ")  " + l[1])
+        print("")
+        print("   0)  vissza")
+        print("")
+        n := await konzol.valaszt("  Melyik lecke? ", len(leckek))
+        if n <= 0
+            return
+        lecke := n
+        while lecke >= 1 and lecke <= len(leckek)
+            tovabb := await mutat(lecke, len(leckek))
+            if tovabb
+                lecke = lecke + 1
+            else
+                lecke = 0
+
+# Egy lecke lapozva. Igaz, ha a következő leckére kell lépni.
+async fn mutat(sorszam: int, osszes: int) -> bool
+    sorok := await adatbazis.lekerdez("SELECT cim, replace(szoveg, char(10), '¶') FROM nyelvtan WHERE sorszam=" +
+        string(sorszam)) else => []
+    if len(sorok) == 0
+        return false
+    cim := sorok[0][0]
+    szoveg := ""
+    if len(sorok[0]) > 1
+        szoveg = sorok[0][1]
+    lista := szoveg.darabol("¶")
+    i := 0
+    while i < len(lista)
+        konzol.torol()
+        konzol.cim(string(sorszam) + ". " + cim)
+        vege := i + OLDAL
+        if vege > len(lista)
+            vege = len(lista)
+        for j in i..vege
+            sor(lista[j])
+        i = vege
+        print("")
+        if i < len(lista)
+            v := await konzol.enter("  [Enter] tovább    [q] vissza ")
+            if v == "q" or v == "Q"
+                return false
+    if sorszam < osszes
+        v := await konzol.enter("  [Enter] következő lecke    [q] vissza a listához ")
+        return not (v == "q" or v == "Q")
+    await konzol.enter("  [Enter] vissza a listához ")
+    return false
+
+fn sor(s: string)
+    if s.kezdodik("## ")
+        print("")
+        print("  " + konzol.sarga(s.szelet(3, len(s))))
+    elif s.kezdodik("> ")
+        t := s.szelet(2, len(s))
+        p := t.keres(" — ")
+        if p >= 0
+            print("    " + konzol.kek(t.szelet(0, p)))
+            print("      " + konzol.halvany(t.szelet(p + 3, len(t))))
+        else
+            print("    " + konzol.kek(t))
+    elif s.kezdodik("|")
+        print("   " + konzol.szin("36", s))
+    else
+        print("  " + s)

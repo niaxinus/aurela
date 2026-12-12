@@ -1,0 +1,59 @@
+module csomag
+use seged
+use kulcs
+use aes
+use jpeg
+
+# A teljes titkosítás: a JPEG-szerű kódoló (kulcsos lépésekkel) kimenete átpipe-olva egy
+# AES-256-CTR rétegen, egyetlen jelszóval:
+#
+#   nyílt ──► JPEG-szerű kódolás (blokkcsere, előjel, titkos Huffman) ──► AES-256-CTR + HMAC
+#
+# Fájlformátum:
+#   "JTK1" (4) | só (16) | IV (16) | AES-256-CTR(belső csomag) | HMAC-SHA256 (32)
+# A HMAC (encrypt-then-MAC) az egész előtte álló részt hitelesíti; hibás jelszónál vagy sérült
+# fájlnál a visszafejtés el sem indul.
+
+pub const SO_HOSSZ = 16
+pub const IV_HOSSZ = 16
+const MAGIC: [int] = [0x4A, 0x54, 0x4B, 0x31]   # "JTK1"
+pub const FEJ_HOSSZ = 36
+pub const MAC_HOSSZ = 32
+
+pub record Kulcsok
+    aes: aes.Aes
+    mac: [int]
+    jpeg: jpeg.JpegKulcs
+
+pub record Eredmeny
+    bajtok: [int]
+    stat: jpeg.Statisztika
+
+# Jelszó + só → AES-, HMAC- és JPEG-kulcsok (egy KDF, külön alkulcsok).
+pub fn kulcsok(jelszo: [int], so: [int]) -> Kulcsok
+    fo := kulcs.szarmaztat(jelszo, so)
+    return Kulcsok(aes: aes.kulcs_beallit(kulcs.alkulcs(fo, 1)), mac: kulcs.alkulcs(fo, 2),
+                   jpeg: jpeg.kulcsok(fo))
+
+pub fn titkosit_kulccsal(adat: [int], k: Kulcsok, so: [int], iv: [int]) -> Eredmeny!
+    kod := try jpeg.kodol(adat, k.jpeg)
+    ki := seged.osszefuz(MAGIC, so)
+    ki = seged.osszefuz(ki, iv)
+    ki = seged.osszefuz(ki, aes.ctr(k.aes, iv, kod.bajtok))
+    ki = seged.osszefuz(ki, kulcs.hmac(k.mac, ki))
+    return Eredmeny(bajtok: ki, stat: kod.stat)
+
+pub fn titkosit(adat: [int], jelszo: [int], so: [int], iv: [int]) -> Eredmeny!
+    return try titkosit_kulccsal(adat, kulcsok(jelszo, so), so, iv)
+
+pub fn visszafejt(cs: [int], jelszo: [int]) -> [int]!
+    if len(cs) < FEJ_HOSSZ + MAC_HOSSZ or cs.szelet(0, 4) != MAGIC
+        return hiba("ez nem JTK1 formátumú titkosított adat")
+    so := cs.szelet(4, 4 + SO_HOSSZ)
+    iv := cs.szelet(4 + SO_HOSSZ, FEJ_HOSSZ)
+    k := kulcsok(jelszo, so)
+    torzs := cs.szelet(0, len(cs) - MAC_HOSSZ)
+    if kulcs.hmac(k.mac, torzs) != cs.szelet(len(cs) - MAC_HOSSZ, len(cs))
+        return hiba("a HMAC nem egyezik: hibás jelszó vagy sérült fájl")
+    belso := aes.ctr(k.aes, iv, cs.szelet(FEJ_HOSSZ, len(cs) - MAC_HOSSZ))
+    return try jpeg.dekodol(belso, k.jpeg)

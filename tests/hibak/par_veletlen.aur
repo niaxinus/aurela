@@ -1,0 +1,4 @@
+# hiba: 4:23: ez a függvény nem futtatható párhuzamosan: a(z) 'math.veletlen_egesz' beépített függvény
+use math
+fn main()
+    ys := [1].par_map(x => x + math.veletlen_egesz(0, 9))

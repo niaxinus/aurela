@@ -1,0 +1,7 @@
+# hiba: 3:1: ismeretlen sched_ext-visszahívás: 'utemez' (létezik: select_cpu, enqueue, dequeue, dispatch, tick, runnable, running, stopping, quiescent, init_task, exit_task, enable, disable, init, exit)
+use bpf
+@bpf("sched_ext/utemez")
+fn f(k: bpf.Utemezo) -> int
+    return 0
+fn main()
+    x := 1

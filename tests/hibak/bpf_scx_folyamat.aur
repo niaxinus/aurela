@@ -1,0 +1,8 @@
+# hiba: 5:17: a(z) 'f' BPF-programban nem használható: a futó folyamat adata (bpf.pid, bpf.uid)
+use bpf
+@bpf("sched_ext/enqueue")
+fn f(k: bpf.Utemezo) -> int
+    p := bpf.pid()
+    return 0
+fn main()
+    x := 1

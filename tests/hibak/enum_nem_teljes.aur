@@ -1,0 +1,11 @@
+# hiba: 7:5: a match nem teljes: hiányzik: B, C (vagy egy _ ág)
+enum E
+    A
+    B
+    C(int)
+fn f(e: E) -> int
+    match e
+        A => return 1
+    return 0
+fn main()
+    return

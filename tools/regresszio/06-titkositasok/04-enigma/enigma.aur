@@ -1,0 +1,379 @@
+module enigma
+
+# A haditengerészeti Enigma (M3 és az U-Bootok négyrotoros M4-e, 1942. február 1-jétől).
+#
+#   billentyű ─► dugaszolótábla ─► rotorok jobbról balra ─► fordítóhenger (UKW)
+#             ◄─ dugaszolótábla ◄─ rotorok balról jobbra ◄─┘          ─► lámpa
+#
+# - rotorok: I–VIII (a VI–VIII csak a Kriegsmarine-nál, két rovátkával), M4-en a bal szélső
+#   helyen a nem forgó, vékony Béta vagy Gamma
+# - léptetés minden billentyűleütés ELŐTT, a kilincsművek miatti „kettős léptetéssel”
+# - gyűrűállás (Ringstellung), alapállás (Grundstellung), dugók (Steckerverbindungen)
+# - az Enigma önmaga inverze: ugyanazzal a beállítással a titkosítás és a visszafejtés ugyanaz,
+#   és egy betű soha nem titkosul önmagává (ezen fogták meg a Bletchley Park-i bombák)
+
+pub const ABC = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+const NEVEK: [string] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "BETA", "GAMMA"]
+const KIIRT_NEVEK: [string] = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "Béta", "Gamma"]
+const DROTOK: [string] = [
+    "EKMFLGDQVZNTOWYHXUSPAIBRCJ",    # I     1930
+    "AJDKSIRUXBLHWTMCQGZNPYFVOE",    # II    1930
+    "BDFHJLCPRTXVZNYEIWGAKMUSQO",    # III   1930
+    "ESOVPZJAYQUIRHXLNFTGKDCMWB",    # IV    1938
+    "VZBRGITYUPSDNHLXAWMJQOFECK",    # V     1938
+    "JPGVOUMFYQBENHZRDKASXLICTW",    # VI    Kriegsmarine 1939
+    "NZJHGRCXMYSWBOUFAIVLPEKQDT",    # VII   Kriegsmarine 1939
+    "FKQHTLXOCBJSPDZRAMEWNIUYGV",    # VIII  Kriegsmarine 1940
+    "LEYJVCNIXWPBQMDRTAKZGFUHOS",    # Béta  M4, 1942
+    "FSOKANUERHMBTIJCLGPDYQZXVW"     # Gamma M4, 1943
+]
+# Az ablakban látható betű, amelynél a rotor a következő leütéskor továbblöki a bal szomszédját.
+const ROVATOK: [string] = ["Q", "E", "V", "J", "Z", "ZM", "ZM", "ZM", "", ""]
+const UKW_M3: [string] = ["YRUHQSLDPXNGOKMIEBFZCWVJAT", "FVPJIAOYEDRZXWGCTKUQSBNMHL"]   # B, C
+const UKW_M4: [string] = ["ENKQAUYWJICOPBLMDXZVFTHRGS", "RDOBJNTKVEHMLFCWZAXGYIPSUQ"]   # vékony B, C
+
+# Ennyi véletlen bájt kell a sorsol függvénynek.
+pub const SORSOL_BAJT = 96
+
+# A napi kulcs (Tagesschlüssel) – a kulcslap egy sora.
+pub record Beallitas
+    modell: int            # 3 (M3) vagy 4 (M4)
+    ukw: string            # "B" vagy "C" (M4-en a vékony változat)
+    rotorok: [string]      # balról jobbra; M4-en az első BETA vagy GAMMA
+    gyuruk: [int]          # gyűrűállás balról jobbra, 0..25 (A = 01)
+    dugok: [string]        # betűpárok, pl. "AT"
+    alap: [int]            # alapállás (Grundstellung) balról jobbra, 0..25
+
+# A beállított gép.
+pub record Gep
+    elore: [[int]]         # rotoronként a huzalozás jobbról balra haladó áramhoz
+    hatra: [[int]]         # és az inverze (visszaút)
+    rovat: [[bool]]        # rovat[i][p]: a p állásban lévő i. rotor továbblöki a szomszédját
+    gyuru: [int]
+    poz: [int]             # az ablakokban látható betűk, balról jobbra
+    ukw: [int]
+    dugo: [int]
+
+pub record Eredmeny
+    betuk: [int]
+    gep: Gep               # a gép az utolsó leütés után (állás)
+
+pub record Uzenet
+    jelzo: [int]           # az üzenetkulcs az alapállásban titkosítva (ezt küldik el)
+    betuk: [int]
+
+# ── segédek ──────────────────────────────────────────────────────────────────
+
+fn sorszam(ch: string) -> int
+    return ABC.keres(ch)
+
+fn drot(s: string) -> [int]
+    ki: [int] = []
+    for ch in s
+        ki.push(sorszam(ch))
+    return ki
+
+fn inverz(w: [int]) -> [int]
+    ki: [int] = []
+    for i in 0..26
+        ki.push(0)
+    for i, x in w
+        ki[x] = i
+    return ki
+
+pub fn rotor_index(nev: string) -> int
+    return NEVEK.keres(nev.nagybetus().csere("É", "E"))
+
+pub fn betukke(l: [int]) -> string
+    ki: [string] = []
+    for x in l
+        ki.push(ABC[x])
+    return ki.osszefuz("")
+
+# Betűsor (a szóközöket kihagyja) → 0..25 értékek.
+pub fn betusor(s: string) -> [int]!
+    ki: [int] = []
+    for ch in s.nagybetus()
+        if ch == " " or ch == "\n" or ch == "\t"
+            continue
+        k := sorszam(ch)
+        if k < 0
+            return hiba("nem betű: „" + ch + "”")
+        ki.push(k)
+    return ki
+
+fn ketjegy(x: int) -> string
+    if x < 10
+        return "0" + string(x)
+    return string(x)
+
+# ── a beállítás ellenőrzése és szövegből olvasása ────────────────────────────
+
+pub fn ellenoriz(b: Beallitas) -> !
+    if b.modell != 3 and b.modell != 4
+        return hiba("a géptípus M3 vagy M4 lehet")
+    if b.ukw != "B" and b.ukw != "C"
+        return hiba("a fordítóhenger (UKW) B vagy C lehet")
+    n := b.modell
+    if len(b.rotorok) != n
+        return hiba("az M" + string(n) + "-be " + string(n) + " rotor kell (balról jobbra), nem "
+                    + string(len(b.rotorok)))
+    for i, r in b.rotorok
+        k := rotor_index(r)
+        if k < 0
+            return hiba("ismeretlen rotor: „" + r + "” (I–VIII, Béta, Gamma)")
+        gorog := k >= 8
+        if n == 4 and i == 0
+            if not gorog
+                return hiba("az M4 bal szélső helyére a vékony Béta vagy Gamma rotor kell")
+        elif gorog
+            return hiba("a Béta és a Gamma csak az M4 bal szélső helyén használható")
+        for j in 0..i
+            if rotor_index(b.rotorok[j]) == k
+                return hiba("a(z) " + r + " rotor kétszer szerepel")
+    if len(b.gyuruk) != n
+        return hiba(string(n) + " gyűrűállás kell, nem " + string(len(b.gyuruk)))
+    if len(b.alap) != n
+        return hiba(string(n) + " betűs alapállás kell, nem " + string(len(b.alap)))
+    for x in b.gyuruk
+        if x < 0 or x > 25
+            return hiba("a gyűrűállás 01..26 (A..Z) lehet")
+    for x in b.alap
+        if x < 0 or x > 25
+            return hiba("az alapállás betűi A..Z lehetnek")
+    if len(b.dugok) > 13
+        return hiba("legfeljebb 13 dugópár lehet")
+    hasznalt: [bool] = []
+    for i in 0..26
+        hasznalt.push(false)
+    for p in b.dugok
+        if len(p) != 2
+            return hiba("a dugópár két betű, pl. AT (nem „" + p + "”)")
+        a := sorszam(p[0])
+        c := sorszam(p[1])
+        if a < 0 or c < 0 or a == c
+            return hiba("hibás dugópár: „" + p + "”")
+        if hasznalt[a] or hasznalt[c]
+            return hiba("a(z) " + p + " egyik betűje már egy másik dugóban van")
+        hasznalt[a] = true
+        hasznalt[c] = true
+
+# Gyűrűállás szövegből: betűkkel („AAAV”) vagy számokkal („01 01 01 22”).
+fn gyuru_olvas(s: string, n: int) -> [int]!
+    ki: [int] = []
+    if s.levag() == ""
+        for i in 0..n
+            ki.push(0)
+        return ki
+    szamokkal := false
+    for ch in s
+        if "0123456789".tartalmaz(ch)
+            szamokkal = true
+    if not szamokkal
+        return try betusor(s)
+    for d in s.csere("-", " ").csere(",", " ").darabol("")
+        x := d.egesz() else =>
+            return hiba("hibás gyűrűállás: „" + d + "”")
+        if x < 1 or x > 26
+            return hiba("a gyűrűállás 01..26 lehet, nem " + d)
+        ki.push(x - 1)
+    return ki
+
+# A kulcslap mezői szövegként; az üres mező alapértéket kap (UKW-B, gyűrűk 01, nincs dugó,
+# alapállás AAA(A)). A géptípus a rotorok számából is kiderül.
+pub fn ertelmez(gep: string, ukw: string, rotorok: string, gyuruk: string, dugok: string,
+                alap: string) -> Beallitas!
+    rl: [string] = []
+    for r in rotorok.csere(",", " ").darabol("")
+        rl.push(r.nagybetus().csere("É", "E"))
+    if len(rl) == 0
+        return hiba("add meg a rotorokat balról jobbra, pl. „Beta II IV I” vagy „II IV V”")
+    m := len(rl)
+    g := gep.levag().nagybetus()
+    if g == "M4" or g == "4"
+        m = 4
+    elif g == "M3" or g == "3"
+        m = 3
+    elif g != ""
+        return hiba("ismeretlen géptípus: „" + gep + "” (M3 vagy M4)")
+    u := ukw.levag().nagybetus().csere("UKW-", "").csere("UKW", "").levag()
+    if u == ""
+        u = "B"
+    gy := try gyuru_olvas(gyuruk, m)
+    dl: [string] = []
+    for d in dugok.csere(",", " ").darabol("")
+        dl.push(d.nagybetus())
+    al := try betusor(alap)
+    if len(al) == 0
+        for i in 0..m
+            al.push(0)
+    b := Beallitas(modell: m, ukw: u, rotorok: rl, gyuruk: gy, dugok: dl, alap: al)
+    try ellenoriz(b)
+    return b
+
+pub fn leiras(b: Beallitas) -> string
+    nevek: [string] = []
+    for r in b.rotorok
+        nevek.push(KIIRT_NEVEK[rotor_index(r)])
+    gy: [string] = []
+    for x in b.gyuruk
+        gy.push(ketjegy(x + 1))
+    ukw := "UKW-" + b.ukw
+    if b.modell == 4
+        ukw = ukw + " (vékony)"
+    dugok := b.dugok.osszefuz(" ")
+    if dugok == ""
+        dugok = "nincs"
+    return ("M" + string(b.modell) + " · " + ukw + " · rotorok: " + nevek.osszefuz(" ")
+            + " · gyűrűk: " + betukke(b.gyuruk) + " (" + gy.osszefuz(" ") + ") · dugók: " + dugok
+            + " · alapállás: " + betukke(b.alap))
+
+# A beállítás parancssori kapcsolókként (a kulcslaphoz).
+pub fn kapcsolok(b: Beallitas) -> string
+    nevek: [string] = []
+    for r in b.rotorok
+        nevek.push(KIIRT_NEVEK[rotor_index(r)])
+    return ("--gep M" + string(b.modell) + " --ukw " + b.ukw + " --rotorok \"" + nevek.osszefuz(" ")
+            + "\" --gyuruk " + betukke(b.gyuruk) + " --dugok \"" + b.dugok.osszefuz(" ")
+            + "\" --alap " + betukke(b.alap))
+
+# Véletlen (vagy kulcsfolyamból származó) bájtokból egy teljes napi kulcs: rotorválasztás,
+# gyűrűk, 10 dugópár (a háború alatti szokás), alapállás.
+pub fn sorsol(r: [int], modell: int) -> Beallitas
+    vesz := (i: int, n: int) => (r[2 * i] * 256 + r[2 * i + 1]) % n
+    rl: [string] = []
+    if modell == 4
+        rl.push(NEVEK[8 + vesz(0, 2)])
+    keszlet := [0, 1, 2, 3, 4, 5, 6, 7]
+    for t in 0..3
+        j := t + vesz(1 + t, 8 - t)
+        cs := keszlet[t]
+        keszlet[t] = keszlet[j]
+        keszlet[j] = cs
+        rl.push(NEVEK[keszlet[t]])
+    gy: [int] = []
+    al: [int] = []
+    for t in 0..modell
+        gy.push(vesz(4 + t, 26))
+        al.push(vesz(8 + t, 26))
+    betuk: [int] = []
+    for i in 0..26
+        betuk.push(i)
+    for t in 0..20
+        j := t + vesz(12 + t, 26 - t)
+        cs := betuk[t]
+        betuk[t] = betuk[j]
+        betuk[j] = cs
+    dl: [string] = []
+    for t in 0..10
+        a := betuk[2 * t]
+        c := betuk[2 * t + 1]
+        if a < c
+            dl.push(ABC[a] + ABC[c])
+        else
+            dl.push(ABC[c] + ABC[a])
+    dl = dl.rendez()
+    u := "B"
+    if vesz(40, 2) == 1
+        u = "C"
+    return Beallitas(modell: modell, ukw: u, rotorok: rl, gyuruk: gy, dugok: dl, alap: al)
+
+# ── a gép ────────────────────────────────────────────────────────────────────
+
+pub fn epit(b: Beallitas) -> Gep!
+    try ellenoriz(b)
+    el: [[int]] = []
+    ha: [[int]] = []
+    ro: [[bool]] = []
+    for r in b.rotorok
+        k := rotor_index(r)
+        w := drot(DROTOK[k])
+        el.push(w)
+        ha.push(inverz(w))
+        sor: [bool] = []
+        for p in 0..26
+            sor.push(ROVATOK[k].tartalmaz(ABC[p]))
+        ro.push(sor)
+    ui := 0
+    if b.ukw == "C"
+        ui = 1
+    ukw := drot(UKW_M3[ui])
+    if b.modell == 4
+        ukw = drot(UKW_M4[ui])
+    dugo: [int] = []
+    for i in 0..26
+        dugo.push(i)
+    for p in b.dugok
+        a := sorszam(p[0])
+        c := sorszam(p[1])
+        dugo[a] = c
+        dugo[c] = a
+    return Gep(elore: el, hatra: ha, rovat: ro, gyuru: b.gyuruk, poz: b.alap, ukw: ukw, dugo: dugo)
+
+# A rotorok átforgatása a megadott állásba (az ablakokban látható betűk).
+pub fn allit(g: Gep, poz: [int]) -> Gep
+    ki := g
+    ki.poz = poz
+    return ki
+
+pub fn allas(g: Gep) -> string
+    return betukke(g.poz)
+
+# Betűk (0..25) begépelése: minden leütés előtt léptet, majd az áram végigmegy a gépen.
+pub fn gepel(g0: Gep, be: [int]) -> Eredmeny
+    g := g0
+    n := len(g.poz)
+    jobb := n - 1
+    kozep := n - 2
+    bal := n - 3
+    poz := g.poz
+    ki: [int] = []
+    for c0 in be
+        # kettős léptetés: ha a középső rotor a rovátkáján áll, a kilincs őt is és a bal
+        # szomszédját is lépteti; ha a jobb szélső áll a rovátkáján, a középső lép
+        if g.rovat[kozep][poz[kozep]]
+            poz[bal] = (poz[bal] + 1) % 26
+            poz[kozep] = (poz[kozep] + 1) % 26
+        elif g.rovat[jobb][poz[jobb]]
+            poz[kozep] = (poz[kozep] + 1) % 26
+        poz[jobb] = (poz[jobb] + 1) % 26
+        # (M4-en a 0. helyen álló Béta/Gamma soha nem forog)
+
+        c := g.dugo[c0]
+        i := jobb
+        while i >= 0
+            elt := poz[i] - g.gyuru[i]
+            c = (g.elore[i][(c + elt + 26) % 26] - elt + 26) % 26
+            i = i - 1
+        c = g.ukw[c]
+        for k in 0..n
+            elt := poz[k] - g.gyuru[k]
+            c = (g.hatra[k][(c + elt + 26) % 26] - elt + 26) % 26
+        ki.push(g.dugo[c])
+    g.poz = poz
+    return Eredmeny(betuk: ki, gep: g)
+
+# ── üzenetkulcs-eljárás ──────────────────────────────────────────────────────
+# A kezelő a napi alapállásba állítja a gépet, és begépeli a saját maga választott (itt:
+# véletlen) üzenetkulcsot – az eredmény a jelző, ezt küldi el az üzenet elején. Utána a
+# rotorokat az üzenetkulcsra forgatja, és azzal titkosítja a szöveget. Így a napi kulccsal
+# csak néhány betű titkosul, a szövegek mind más kezdőállásból indulnak.
+
+pub fn uzenet_titkosit(napi: Beallitas, uzenetkulcs: [int], betuk: [int]) -> Uzenet!
+    g := try epit(napi)
+    if len(uzenetkulcs) != len(g.poz)
+        return hiba("az üzenetkulcs " + string(len(g.poz)) + " betűs kell legyen")
+    jelzo := gepel(g, uzenetkulcs).betuk
+    return Uzenet(jelzo: jelzo, betuk: gepel(allit(g, uzenetkulcs), betuk).betuk)
+
+pub fn uzenetkulcs_ki(napi: Beallitas, jelzo: [int]) -> [int]!
+    g := try epit(napi)
+    if len(jelzo) != len(g.poz)
+        return hiba("a jelző " + string(len(g.poz)) + " betűs kell legyen")
+    return gepel(g, jelzo).betuk
+
+pub fn uzenet_visszafejt(napi: Beallitas, jelzo: [int], betuk: [int]) -> [int]!
+    g := try epit(napi)
+    uk := try uzenetkulcs_ki(napi, jelzo)
+    return gepel(allit(g, uk), betuk).betuk

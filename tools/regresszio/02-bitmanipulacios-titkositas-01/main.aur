@@ -1,0 +1,396 @@
+module main
+use io (print, sor)
+use fajl
+use ido
+use math
+use rendszer
+use sha256
+use seged
+use titkosito
+use veletlen
+
+# BitTitok – bitmanipulációs titkosító és SHA-256 ellenőrző konzolprogram.
+#
+#   aurela run main.aur                               interaktív menü
+#   aurela run main.aur titkosit <be> <ki> [-j jelszó]
+#   aurela run main.aur visszafejt <be> <ki> [-j jelszó]
+#   aurela run main.aur sha <fájl>...                 lenyomat (sha256sum-formátum)
+#   aurela run main.aur ellenoriz <fájl> <hash>       egy fájl ellenőrzése
+#   aurela run main.aur ellenoriz <lista.sha256>      sha256sum -c jellegű lista
+#   aurela run main.aur onteszt
+
+jelszo_arg := ""     # a -j kapcsolóval megadott jelszó
+ures_sorok := 0      # egymás utáni üres bemenetek (a bemenet végének felismeréséhez)
+
+fn sugo()
+    print("BitTitok – bitmanipulációs titkosító + SHA-256 ellenőrző")
+    print("")
+    print("  titkosit   <be> <ki> [-j jelszó]   fájl titkosítása")
+    print("  visszafejt <be> <ki> [-j jelszó]   fájl visszafejtése (a rejtett paramétereket SHA alapján találja ki)")
+    print("  sha        <fájl>...               SHA-256 lenyomat")
+    print("  ellenoriz  <fájl> <hash>           lenyomat ellenőrzése")
+    print("  ellenoriz  <lista.sha256>          „hash  fájlnév” sorok ellenőrzése (mint sha256sum -c)")
+    print("  onteszt                            beépített tesztek")
+    print("  (argumentum nélkül: interaktív menü)")
+
+# ── bemenet ──────────────────────────────────────────────────────────────────
+
+async fn beolvas(kerdes: string) -> string
+    if kerdes != ""
+        print(kerdes)
+    t0 := ido.most()
+    s := await sor()
+    # a bemenet vége (Ctrl+D) azonnal visszatérő üres sorokként jelentkezik
+    if s == "" and ido.most() - t0 < 20
+        ures_sorok = ures_sorok + 1
+        if ures_sorok >= 5
+            print("")
+            print("(a bemenet véget ért)")
+            io.kilep(0)
+    else
+        ures_sorok = 0
+    return s.csere("\n", "")
+
+# Jelszó bekérése visszhang nélkül (stty -echo); ha -j-vel megadták, azt használja.
+async fn jelszo_beker(megerosit: bool) -> string!
+    if jelszo_arg != ""
+        return jelszo_arg
+    print("Jelszó (nem látszik gépeléskor):")
+    kod := await rendszer.futtat("stty", ["-echo"]) else => -1
+    j1 := await beolvas("")
+    j2 := j1
+    if megerosit
+        print("Jelszó még egyszer:")
+        j2 = await beolvas("")
+    if kod == 0
+        kod = await rendszer.futtat("stty", ["echo"]) else => -1
+    if j1 == ""
+        return hiba("üres jelszó")
+    if j1 != j2
+        return hiba("a két jelszó nem egyezik")
+    return j1
+
+# ── titkosítás / visszafejtés ────────────────────────────────────────────────
+
+async fn titkosit_bajtok(adat: [int]) -> [int]!
+    jelszo := try await jelszo_beker(true)
+    jb := try await seged.szoveg_bajtjai(jelszo)
+    print("… véletlen só, lánchossz és nonce sorsolása")
+    v := await veletlen.bajtok(titkosito.SO_HOSSZ + 2)
+    if v.harmonikus
+        print("  forrás: " + v.forras)
+    else
+        print("  ⚠ " + v.forras)
+    so := v.bajtok.szelet(0, titkosito.SO_HOSSZ)
+    lanc := titkosito.MIN_LANC + v.bajtok[titkosito.SO_HOSSZ] % (titkosito.MAX_LANC - titkosito.MIN_LANC + 1)
+    nonce := v.bajtok[titkosito.SO_HOSSZ + 1]
+    print("  a bitlánc hossza és a nonce titok marad: nem kerül a kimenetbe")
+    t0 := ido.most()
+    ki := titkosito.titkosit(adat, jb, so, lanc, nonce)
+    print("✔ titkosítva: " + string(len(adat)) + " → " + string(len(ki)) + " bájt  ("
+          + string(ido.most() - t0) + " ms)")
+    print("  nyílt szöveg SHA-256: " + seged.hexa(sha256.osszeg(adat)))
+    return ki
+
+async fn visszafejt_bajtok(csomag: [int]) -> [int]!
+    jelszo := try await jelszo_beker(false)
+    jb := try await seged.szoveg_bajtjai(jelszo)
+    print("… a bitlánc hosszának és a nonce-nak kikövetkeztetése az SHA alapján")
+    t0 := ido.most()
+    e := try titkosito.visszafejt(csomag, jb)
+    print("  " + string(titkosito.MAX_LANC - titkosito.MIN_LANC + 1) + " lánchossz × "
+          + string(titkosito.NONCE_DB) + " nonce: " + string(e.probalt) + " pár átvizsgálva, "
+          + string(e.jeloltek) + " illett a 16 bites SHA-címkére")
+    print("  a visszafejtett adat SHA-256-ja egyezik a tárolttal → megvan:")
+    print("    bitlánc: " + string(e.lanc) + " bájt (" + string(8 * e.lanc) + " bit),  nonce: "
+          + string(e.nonce))
+    print("✔ visszafejtve: " + string(len(e.adat)) + " bájt  (" + string(ido.most() - t0) + " ms)")
+    print("  SHA-256: " + seged.hexa(e.sha))
+    return e.adat
+
+async fn fajl_titkosit(be: string, ki: string) -> !
+    adat := try await fajl.olvas_bajtok(be)
+    csomag := try await titkosit_bajtok(adat)
+    try await fajl.ir_bajtok(ki, csomag)
+    print("  mentve: " + ki)
+
+async fn fajl_visszafejt(be: string, ki: string) -> !
+    csomag := try await fajl.olvas_bajtok(be)
+    adat := try await visszafejt_bajtok(csomag)
+    try await fajl.ir_bajtok(ki, adat)
+    print("  mentve: " + ki)
+
+# ── SHA-256 ──────────────────────────────────────────────────────────────────
+
+async fn fajl_sha(ut: string) -> string!
+    adat := try await fajl.olvas_bajtok(ut)
+    return seged.hexa(sha256.osszeg(adat))
+
+# Egy fájl ellenőrzése a várt lenyomattal; true, ha egyezik.
+async fn ellenoriz_egy(ut: string, vart: string) -> bool
+    v := vart.levag().kisbetus()
+    if len(v) != 64
+        print(ut + ": HIBA – a várt lenyomat nem 64 hexa jegy")
+        return false
+    h := await fajl_sha(ut) else e =>
+        print(ut + ": HIBA – " + e)
+        return false
+    if h == v
+        print(ut + ": OK")
+        return true
+    print(ut + ": ELTÉR")
+    print("    várt:     " + v)
+    print("    számolt:  " + h)
+    return false
+
+# „hash  fájlnév” soros lista ellenőrzése; true, ha minden egyezik.
+async fn ellenoriz_lista(lista: string) -> bool!
+    tartalom := try await fajl.olvas(lista)
+    jo := 0
+    rossz := 0
+    for sor_ in tartalom.darabol("\n")
+        s := sor_.levag()
+        if s == "" or s.kezdodik("#")
+            continue
+        szokoz := s.keres(" ")
+        if szokoz != 64
+            print("? értelmezhetetlen sor: " + s)
+            rossz = rossz + 1
+            continue
+        nev := s.szelet(65, len(s)).levag()
+        if nev.kezdodik("*")
+            nev = nev.szelet(1, len(nev))
+        if await ellenoriz_egy(nev, s.szelet(0, 64))
+            jo = jo + 1
+        else
+            rossz = rossz + 1
+    print("összesen: " + string(jo) + " OK, " + string(rossz) + " hibás")
+    return rossz == 0
+
+# ── önteszt ──────────────────────────────────────────────────────────────────
+
+async fn onteszt() -> bool
+    hibak := 0
+    print("SHA-256 tesztvektorok (FIPS 180-4):")
+    szovegek := ["", "abc", "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"]
+    vartak := ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+               "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+               "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"]
+    for i, s in szovegek
+        b := await seged.szoveg_bajtjai(s) else => [0]
+        h := seged.hexa(sha256.osszeg(b))
+        jel := "✔"
+        if h != vartak[i]
+            jel = "✖"
+            hibak = hibak + 1
+        print("  " + jel + " \"" + s + "\" → " + h)
+
+    print("Bitlánc-művelet megfordíthatósága (lánchosszanként 200 véletlen bitlánc):")
+    kulcs := sha256.osszeg([1, 2, 3])
+    lanc := titkosito.MIN_LANC
+    while lanc <= titkosito.MAX_LANC
+        p := titkosito.parameterek(kulcs, lanc, lanc * 11)
+        jo := true
+        for k in 0..200
+            x := 0
+            for i in 0..lanc
+                x = x * 256 + math.veletlen_egesz(0, 256)
+            if titkosito.blokk_visszafejt(p, titkosito.blokk_titkosit(p, x)) != x
+                jo = false
+        if jo
+            print("  ✔ " + string(lanc) + " bájt / " + string(8 * lanc) + " bit")
+        else
+            print("  ✖ " + string(lanc) + " bájt")
+            hibak = hibak + 1
+        lanc = lanc + 1
+
+    print("Teljes titkosítás → visszafejtés (a rejtett paramétereket a visszafejtő találja ki):")
+    jelszo := [0x74, 0x69, 0x74, 0x6B, 0x6F, 0x73]   # "titkos"
+    hosszak := [0, 1, 13, 419, 420, 421, 1000]
+    for i, n in hosszak
+        adat: [int] = []
+        for k in 0..n
+            adat.push(math.veletlen_egesz(0, 256))
+        so: [int] = []
+        for k in 0..titkosito.SO_HOSSZ
+            so.push(math.veletlen_egesz(0, 256))
+        l := titkosito.MIN_LANC + i % (titkosito.MAX_LANC - titkosito.MIN_LANC + 1)
+        nonce := math.veletlen_egesz(0, titkosito.NONCE_DB)
+        csomag := titkosito.titkosit(adat, jelszo, so, l, nonce)
+        e := titkosito.visszafejt(csomag, jelszo) else hiba_ =>
+            print("  ✖ " + string(n) + " bájt: " + hiba_)
+            hibak = hibak + 1
+            continue
+        if e.adat == adat and e.lanc == l and e.nonce == nonce
+            print("  ✔ " + string(n) + " bájt  (lánc " + string(l) + ", nonce " + string(nonce)
+                  + " – kikövetkeztetve, " + string(e.jeloltek) + " jelölt)")
+        else
+            print("  ✖ " + string(n) + " bájt: eltérő eredmény")
+            hibak = hibak + 1
+
+    print("Hibás jelszó és sérült adat felismerése:")
+    adat := [72, 101, 108, 108, 111]
+    csomag := titkosito.titkosit(adat, jelszo, [9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9], 5, 77)
+    rossz := titkosito.visszafejt(csomag, [0x78]) else => titkosito.Eredmeny(adat: [], lanc: 0,
+        nonce: 0, jeloltek: 0, probalt: 0, sha: [])
+    if rossz.lanc == 0
+        print("  ✔ hibás jelszó elutasítva")
+    else
+        print("  ✖ hibás jelszóval is visszafejtett")
+        hibak = hibak + 1
+    serult := csomag
+    serult[70] = (serult[70] + 1) % 256
+    s2 := titkosito.visszafejt(serult, jelszo) else => titkosito.Eredmeny(adat: [], lanc: 0,
+        nonce: 0, jeloltek: 0, probalt: 0, sha: [])
+    if s2.lanc == 0
+        print("  ✔ egy átírt bájt az SHA-ellenőrzésen elbukott")
+    else
+        print("  ✖ a sérült adatot is elfogadta")
+        hibak = hibak + 1
+
+    if hibak == 0
+        print("Minden teszt sikeres.")
+        return true
+    print(string(hibak) + " teszt hibás.")
+    return false
+
+# ── interaktív menü ──────────────────────────────────────────────────────────
+
+fn menu()
+    print("")
+    print("  ── BitTitok ──────────────────────────────────────────")
+    print("  1  szöveg titkosítása (hexa kimenet)")
+    print("  2  szöveg visszafejtése (hexa bemenet)")
+    print("  3  fájl titkosítása")
+    print("  4  fájl visszafejtése")
+    print("  5  SHA-256 fájlról")
+    print("  6  SHA-256 szövegről")
+    print("  7  SHA-ellenőrzés (fájl + várt lenyomat, vagy lista)")
+    print("  8  önteszt")
+    print("  q  kilépés")
+    print("")
+
+async fn menupont(v: string) -> !
+    if v == "1"
+        s := await beolvas("Szöveg:")
+        b := try await seged.szoveg_bajtjai(s)
+        cs := try await titkosit_bajtok(b)
+        print("Titkosított (hexa):")
+        print(seged.hexa(cs))
+    elif v == "2"
+        h := await beolvas("Titkosított hexa szöveg:")
+        cs := try seged.hexabol(h)
+        b := try await visszafejt_bajtok(cs)
+        s := try await seged.bajtok_szovegge(b)
+        print("Szöveg:")
+        print(s)
+    elif v == "3"
+        be := await beolvas("Bemeneti fájl:")
+        ki := await beolvas("Kimeneti fájl (üres: " + be + ".btk):")
+        if ki == ""
+            ki = be + ".btk"
+        try await fajl_titkosit(be, ki)
+    elif v == "4"
+        be := await beolvas("Titkosított fájl:")
+        alap := be + ".ki"
+        if be.vegzodik(".btk")
+            alap = be.szelet(0, len(be) - 4)
+            if fajl.letezik(alap)
+                alap = alap + ".ki"
+        ki := await beolvas("Kimeneti fájl (üres: " + alap + "):")
+        if ki == ""
+            ki = alap
+        try await fajl_visszafejt(be, ki)
+    elif v == "5"
+        ut := await beolvas("Fájl:")
+        h := try await fajl_sha(ut)
+        print(h + "  " + ut)
+    elif v == "6"
+        s := await beolvas("Szöveg:")
+        b := try await seged.szoveg_bajtjai(s)
+        print(seged.hexa(sha256.osszeg(b)))
+    elif v == "7"
+        ut := await beolvas("Fájl (vagy „hash  fájlnév” lista):")
+        h := await beolvas("Várt SHA-256 (listánál üres):")
+        if h.levag() == ""
+            ok := try await ellenoriz_lista(ut)
+            if ok
+                return
+        else
+            ok := await ellenoriz_egy(ut, h)
+            if ok
+                return
+    elif v == "8"
+        ok := await onteszt()
+        if ok
+            return
+    else
+        print("? ismeretlen menüpont: " + v)
+
+async fn interaktiv()
+    menu()
+    while true
+        v := (await beolvas("Választás (1–8, m: menü, q: kilépés):")).levag().kisbetus()
+        if v == ""
+            continue
+        if v == "q" or v == "k" or v == "x"
+            print("Viszlát!")
+            return
+        if v == "m" or v == "?" or v == "h"
+            menu()
+            continue
+        await menupont(v) else e =>
+            print("✖ hiba: " + e)
+
+# ── parancssor ───────────────────────────────────────────────────────────────
+
+fn main()
+    nyers := io.argumentumok()
+    args: [string] = []
+    i := 0
+    while i < len(nyers)
+        if nyers[i] == "-j" and i + 1 < len(nyers)
+            jelszo_arg = nyers[i + 1]
+            i = i + 2
+        else
+            args.push(nyers[i])
+            i = i + 1
+
+    if len(args) == 0
+        await interaktiv()
+        return
+
+    parancs := args[0]
+    if parancs == "titkosit" and len(args) == 3
+        await fajl_titkosit(args[1], args[2]) else e =>
+            print("✖ hiba: " + e)
+            io.kilep(1)
+    elif parancs == "visszafejt" and len(args) == 3
+        await fajl_visszafejt(args[1], args[2]) else e =>
+            print("✖ hiba: " + e)
+            io.kilep(1)
+    elif parancs == "sha" and len(args) >= 2
+        rossz := false
+        for ut in args.szelet(1, len(args))
+            h := await fajl_sha(ut) else e =>
+                print(ut + ": HIBA – " + e)
+                rossz = true
+                continue
+            print(h + "  " + ut)
+        if rossz
+            io.kilep(1)
+    elif parancs == "ellenoriz" and len(args) == 3
+        if not await ellenoriz_egy(args[1], args[2])
+            io.kilep(1)
+    elif parancs == "ellenoriz" and len(args) == 2
+        ok := await ellenoriz_lista(args[1]) else e =>
+            print("✖ hiba: " + e)
+            false
+        if not ok
+            io.kilep(1)
+    elif parancs == "onteszt"
+        if not await onteszt()
+            io.kilep(1)
+    else
+        sugo()
+        io.kilep(1)

@@ -1,0 +1,72 @@
+# Bool lista (3.6): az adat bájtos (elemenként 0 / 1) – minden listaművelet ugyanúgy működik.
+
+fn szam(b: bool) -> int
+    if b
+        return 1
+    return 0
+
+fn lista(n: int) -> [bool]
+    ys: [bool] = []
+    for i in 0..n
+        ys.push(i % 3 == 0)
+    return ys
+
+test "literál, indexelés, írás, push, pop"
+    xs := [true, false, true]
+    assert xs[1] == false
+    xs[1] = true
+    assert xs == [true, true, true]
+    ys := lista(10)
+    assert ys == [true, false, false, true, false, false, true, false, false, true]
+    assert ys.pop() == true
+    assert len(ys) == 9
+
+test "rendezés, megfordítás, szelet, keresés"
+    ys := lista(9)
+    assert ys.rendez() == [false, false, false, false, false, false, true, true, true]
+    assert ys.megfordit() == [false, false, true, false, false, true, false, false, true]
+    assert ys.szelet(2, 6) == [false, true, false, false]
+    assert ys.tartalmaz(true)
+    assert ys.keres(false) == 1
+
+test "beszúrás és törlés"
+    ys := lista(9)
+    ys.beszur(1, true)
+    ys.torol(0)
+    assert ys == lista(9)
+
+test "copy-on-write"
+    ys := lista(9)
+    zs := ys
+    zs[0] = false
+    assert ys[0]
+    assert not zs[0]
+
+test "map, filter, reduce, for"
+    ys := lista(9)
+    assert ys.map(b => b) == ys
+    assert ys.filter(b => b) == [true, true, true]
+    assert ys.map(b => not b) == [false, true, true, false, true, true, false, true, true]
+    assert ys.reduce(0, (a, b) => a + szam(b)) == 3
+    db := 0
+    for b in ys
+        if b
+            db = db + 1
+    assert db == 3
+    assert [1, 2, 3, 4].map(x => x % 2 == 0) == [false, true, false, true]
+
+test "par_map, par_filter, par_reduce nagy bool listán"
+    n: [bool] = []
+    for i in 0..10000
+        n.push(i % 7 == 0)
+    assert len(n.par_filter(b => b)) == 1429
+    assert n.par_map(b => not b) == n.map(b => not b)
+    assert n.par_reduce(false, (a, b) => a or b)
+
+test "szótár értékei és beágyazott lista"
+    m := {1: true, 2: false}
+    assert m.ertekek() == [true, false]
+    l := [[true], [false, true]]
+    l[1][0] = true
+    assert l == [[true], [true, true]]
+    assert string([true, false]) == "[true, false]"

@@ -1,0 +1,11 @@
+# hiba: 4:21: a(z) 'szur' BPF-programban nem használható: lebegőpontos szám (hívásláncon át: szur → arany)
+use bpf
+fn arany(n: int) -> int
+    return int(float(n) * 0.5)
+@bpf("xdp")
+fn szur(cs: bpf.Xdp) -> int
+    if arany(cs.hossz()) > 100
+        return bpf.ELDOB
+    return bpf.ATENGED
+fn main()
+    x := 1

@@ -1,0 +1,50 @@
+module futtato
+use rendszer
+use naplo
+use seged (idez)
+
+# Minden MÓDOSÍTÓ parancs ezen megy át: próba módban csak kiírja, éles módban
+# lefuttatja a terminálon, és nem 0 kilépési kódnál hibát ad.
+# A csak olvasó lekérdezések (lsblk, findmnt, blkid ...) a `kerdez`-en mennek, és mindig lefutnak.
+
+eles := false
+
+pub fn beallit(e: bool)
+    eles = e
+
+pub fn eles_mod() -> bool
+    return eles
+
+fn megjelenit(prog: string, args: [string]) -> string
+    reszek := [prog]
+    for a in args
+        reszek.push(idez(a))
+    return reszek.osszefuz(" ")
+
+pub async fn fut(prog: string, args: [string]) -> !
+    await naplo.parancs(megjelenit(prog, args), eles)
+    if not eles
+        return
+    kod := try await rendszer.futtat(prog, args)
+    if kod != 0
+        return hiba(megjelenit(prog, args) + "  →  kilépési kód: " + string(kod))
+
+# Csak olvasó lekérdezés: mindig lefut, a kimenetet adja.
+pub async fn kerdez(prog: string, args: [string]) -> string!
+    return try await rendszer.kimenet(prog, args)
+
+# Lekérdezés, amelynek a hibája nem érdekes ("" az eredmény).
+pub async fn kerdez_csendes(prog: string, args: [string]) -> string
+    sh := ["-c", "\"$@\" 2>/dev/null; exit 0", "sh", prog]
+    for a in args
+        sh.push(a)
+    ki := await rendszer.kimenet("sh", sh) else => ""
+    return ki
+
+# Sikerül-e a (csak olvasó) parancs.
+pub async fn sikerul(prog: string, args: [string]) -> bool
+    sh := ["-c", "\"$@\" >/dev/null 2>&1 && echo igen || echo nem", "sh", prog]
+    for a in args
+        sh.push(a)
+    ki := await rendszer.kimenet("sh", sh) else => "nem"
+    return ki.levag() == "igen"

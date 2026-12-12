@@ -1,0 +1,399 @@
+module tanulo
+use math
+use seged (tized, korlat, egesz, tort)
+use halozat (Kapcsolat)
+
+# Öntanuló, önfejlesztő pontozó a hálózati forgalomhoz (be- és kimenő kapcsolatok).
+#
+# 1. Tanulás (alapvonal): minden folyamatról megjegyzi, hová, melyik portra, milyen
+#    gyakran és napszakban kapcsolódik, mennyi adatot küld ki (mozgóátlag + szórás).
+# 2. Pontozás: minden új kapcsolatból 10 jellemzőt számol (0..1), ezekből súlyozott
+#    összeg → szigmoid → 0..1 közötti gyanússági pont (online logisztikus regresszió).
+# 3. Önfejlesztés:
+#    - a felhasználó visszajelzése (enged / tilt) gradiens-lépéssel módosítja a súlyokat,
+#    - a riasztási küszöb a hamis / valódi riasztások arányához igazodik,
+#    - túl sok riasztás esetén a küszöb magától emelkedik,
+#    - az SSH-incidensben érintett IP-k kapcsolatai automatikusan "veszélyes" címkét kapnak.
+
+pub const JELLEMZOK = ["új folyamat", "új cél-IP", "új port a folyamatnál", "ritka port",
+    "kapcsolódási hullám", "kimenő adat-ugrás", "szokatlan napszak", "idegen SSH-munkamenet alatt",
+    "tiltott hálózat közelében", "rejtett folyamat"]
+const ALAP_SULYOK: [float] = [2.0, 1.5, 1.0, 1.0, 1.5, 2.0, 0.8, 1.5, 2.5, 0.5]
+const MIN_SULY = 0.25
+const MAX_SULY = 8.0
+const VISSZAJELZES_RATA = 0.35   # tanulási ráta a felhasználói visszajelzésnél
+const HALLGATO_RATA = 0.002      # "csendes" tanulás: a riasztás nélküli kapcsolat normálisnak számít
+const ISMETLES_SZUNET = 720      # ugyanarra (folyamat, IP, port) ennyi körig nincs újabb riasztás
+const MAX_ORANKENT = 12          # ennél több riasztás óránként → a küszöb emelkedik
+
+pub record Esemeny
+    kapcsolat: Kapcsolat
+    jellemzok: [float]
+    pont: float
+    okok: [string]
+    ora: int
+
+# --- modulállapot (a modell) ---
+sulyok: [float] = ALAP_SULYOK
+eltolas := -4.0
+kuszob := 0.6
+korok := 0                       # összes megfigyelt kör (mentve)
+futas_kor := 0                   # körök ebben a futásban
+tanulasi_korok := 720
+korok_orankent := 720
+szamlalo: {string: int} = {}     # F| C| P| G| H| kulcsok → darabszám
+atlag: {string: float} = {}      # mozgóátlagok (N| kapcsolatszám, B| kiküldött bájt log)
+szoras2: {string: float} = {}
+elozo_kulcsok: {string: bool} = {}
+elozo_bajt: {string: int} = {}
+megbizhato: {string: bool} = {}
+tiltott: {string: bool} = {}
+tiltott_halok: {string: bool} = {}
+riasztva: {string: int} = {}     # ismétlésszűrés: kulcs → kör
+riasztas_korok: [int] = []
+naplo_esemenyek: [Esemeny] = []  # az utolsó pontozott események (keresztcímkézéshez)
+ssh_idegen := false
+uj_celok := 0
+hamis_db := 0
+valodi_db := 0
+
+pub fn beallit(tanulasi: int, orankent: int)
+    tanulasi_korok = tanulasi
+    korok_orankent = math.max(1, orankent)
+
+pub fn tanulo_fazis() -> bool
+    return korok < tanulasi_korok
+
+pub fn hatralevo_tanulas() -> int
+    return math.max(0, tanulasi_korok - korok)
+
+pub fn kuszob_erteke() -> float
+    return kuszob
+
+pub fn ssh_allapot(idegen: bool)
+    ssh_idegen = idegen
+
+pub fn utolso_uj_celok() -> int
+    return uj_celok
+
+pub fn megbizhato_e(ip: string) -> bool
+    return megbizhato.van(ip)
+
+pub fn tiltott_e(ip: string) -> bool
+    return tiltott.van(ip)
+
+pub fn tiltottak() -> [string]
+    return tiltott.kulcsok()
+
+pub fn megbizhatok() -> [string]
+    return megbizhato.kulcsok()
+
+# --- segédek ---
+fn ujdonsag(n: int) -> float
+    return 1.0 / float(1 + n)
+
+fn db(k: string) -> int
+    return szamlalo.kap(k, 0)
+
+fn novel(k: string)
+    szamlalo[k] = szamlalo.kap(k, 0) + 1
+
+fn sigmoid(x: float) -> float
+    return 1.0 / (1.0 + math.exp(-x))
+
+pub fn halozat_elotag(ip: string) -> string
+    if ip.tartalmaz(".")
+        r := ip.darabol(".")
+        if len(r) == 4
+            return r[0] + "." + r[1] + "." + r[2]
+        return ip
+    r := ip.darabol(":")
+    if len(r) >= 3
+        return r[0] + ":" + r[1] + ":" + r[2]
+    return ip
+
+# Mozgóátlag és -szórás (EWMA); a visszatérési érték a megfigyelés z-pontja.
+fn ewma_z(k: string, v: float) -> float
+    if not atlag.van(k)
+        atlag[k] = v
+        szoras2[k] = 1.0 + v * v * 0.25
+        return 0.0
+    m := atlag[k]
+    s2 := szoras2[k]
+    z := (v - m) / math.gyok(s2 + 1.0)
+    a := 0.05
+    d := v - m
+    atlag[k] = m + a * d
+    szoras2[k] = (1.0 - a) * (s2 + a * d * d)
+    return z
+
+# z-pont → 0..1 (2 szórás alatt 0, 6 szórásnál 1)
+fn z_jellemzo(z: float) -> float
+    return korlat((z - 2.0) / 4.0, 0.0, 1.0)
+
+fn folyamat_kulcs(k: Kapcsolat) -> string
+    return k.folyamat + "|" + k.irany
+
+# --- jellemzők és pontozás ---
+pub fn jellemzok(k: Kapcsolat, ora: int, z_kapcs: float, z_adat: float) -> [float]
+    fk := folyamat_kulcs(k)
+    port := halozat.szolgaltatas_port(k)
+    x: [float] = []
+    x.push(ujdonsag(db("F|" + fk)))
+    x.push(ujdonsag(db("C|" + fk + "|" + k.tavoli_ip)))
+    x.push(ujdonsag(db("P|" + fk + "|" + string(port))))
+    x.push(ujdonsag(db("G|" + k.irany + "|" + string(port))))
+    x.push(z_kapcs)
+    x.push(z_adat)
+    napszak := 0.0
+    if db("F|" + fk) >= 50
+        napszak = ujdonsag(db("H|" + fk + "|" + string(ora)))
+    x.push(napszak)
+    ssh := 0.0
+    if ssh_idegen and k.irany == "ki"
+        ssh = 1.0
+    x.push(ssh)
+    szomszed := 0.0
+    if tiltott_halok.van(halozat_elotag(k.tavoli_ip))
+        szomszed = 1.0
+    x.push(szomszed)
+    rejtett := 0.0
+    if k.folyamat == "?"
+        rejtett = 1.0
+    x.push(rejtett)
+    return x
+
+pub fn pontoz(x: [float]) -> float
+    s := eltolas
+    for i, v in x
+        s = s + sulyok[i] * v
+    return sigmoid(s)
+
+# Ember által olvasható okok: a pontot leginkább emelő jellemzők.
+pub fn okok(x: [float]) -> [string]
+    ki: [string] = []
+    for i, v in x
+        if sulyok[i] * v >= 0.5
+            ki.push(JELLEMZOK[i] + " (" + tized(v, 2) + ")")
+    return ki
+
+# Egy online gradiens-lépés (logisztikus regresszió), korlátok között.
+fn lepes(x: [float], y: float, rata: float)
+    g := y - pontoz(x)
+    for i, v in x
+        sulyok[i] = korlat(sulyok[i] + rata * g * v, MIN_SULY, MAX_SULY)
+    eltolas = korlat(eltolas + rata * g * 0.5, -8.0, -1.5)
+
+# A kapcsolat bekerül az alapvonalba (ezután már "ismert").
+fn megjegyez(k: Kapcsolat, ora: int)
+    fk := folyamat_kulcs(k)
+    port := string(halozat.szolgaltatas_port(k))
+    novel("F|" + fk)
+    novel("C|" + fk + "|" + k.tavoli_ip)
+    novel("P|" + fk + "|" + port)
+    novel("G|" + k.irany + "|" + port)
+    novel("H|" + fk + "|" + string(ora))
+
+fn naploz(e: Esemeny)
+    naplo_esemenyek.push(e)
+    if len(naplo_esemenyek) > 300
+        naplo_esemenyek.torol(0)
+
+fn riasztasi_ritmus()
+    # az utolsó órában adott riasztások száma; ha sok, a küszöb magától emelkedik
+    friss: [int] = []
+    for r in riasztas_korok
+        if korok - r < korok_orankent
+            friss.push(r)
+    riasztas_korok = friss
+    if len(riasztas_korok) > MAX_ORANKENT
+        kuszob = korlat(kuszob + 0.01, 0.35, 0.95)
+
+# Egy kör feldolgozása: visszaadja a riasztásra érdemes eseményeket.
+pub fn feldolgoz(kapcsolatok: [Kapcsolat], ora: int) -> [Esemeny]
+    korok = korok + 1
+    futas_kor = futas_kor + 1
+    uj_db: {string: int} = {}
+    bajt: {string: int} = {}
+    delta: {string: int} = {}
+    most_kulcsok: {string: bool} = {}
+    most_bajt: {string: int} = {}
+    for k in kapcsolatok
+        fk := folyamat_kulcs(k)
+        most_kulcsok[k.kulcs] = true
+        most_bajt[k.kulcs] = k.kuldott
+        d := k.kuldott - elozo_bajt.kap(k.kulcs, 0)
+        if d < 0
+            d = k.kuldott
+        delta[k.kulcs] = d
+        bajt[fk] = bajt.kap(fk, 0) + d
+        if not elozo_kulcsok.van(k.kulcs)
+            uj_db[fk] = uj_db.kap(fk, 0) + 1
+    # folyamatszintű ugrások (az első kör csak alapvonal: ott minden "új")
+    z_kapcs: {string: float} = {}
+    z_adat: {string: float} = {}
+    if futas_kor > 1
+        for fk, b in bajt
+            z_kapcs[fk] = z_jellemzo(ewma_z("N|" + fk, float(uj_db.kap(fk, 0))))
+            z_adat[fk] = z_jellemzo(ewma_z("B|" + fk, math.ln(1.0 + float(b))))
+    esemenyek: [Esemeny] = []
+    jelzett: {string: bool} = {}
+    uj_celok = 0
+    for k in kapcsolatok
+        if elozo_kulcsok.van(k.kulcs)
+            continue
+        fk := folyamat_kulcs(k)
+        x := jellemzok(k, ora, z_kapcs.kap(fk, 0.0), z_adat.kap(fk, 0.0))
+        if k.irany == "ki" and x[1] >= 0.99
+            uj_celok = uj_celok + 1
+        p := pontoz(x)
+        e := Esemeny(kapcsolat: k, jellemzok: x, pont: p, okok: okok(x), ora: ora)
+        naploz(e)
+        ism := fk + "|" + k.tavoli_ip + "|" + string(halozat.szolgaltatas_port(k))
+        gyanus := p >= kuszob and not megbizhato.van(k.tavoli_ip) and not tanulo_fazis()
+        if gyanus
+            if korok - riasztva.kap(ism, -ISMETLES_SZUNET) >= ISMETLES_SZUNET
+                riasztva[ism] = korok
+                riasztas_korok.push(korok)
+                esemenyek.push(e)
+            jelzett[fk] = true
+        else
+            lepes(x, 0.0, HALLGATO_RATA)
+            megjegyez(k, ora)
+    # adatszivárgás meglévő kapcsolaton: nagy kiküldött adat új kapcsolat nélkül
+    for fk, za in z_adat
+        if za <= 0.3 or jelzett.van(fk)
+            continue
+        legnagyobb := -1
+        for i, k in kapcsolatok
+            if folyamat_kulcs(k) == fk
+                if legnagyobb < 0 or delta[k.kulcs] > delta[kapcsolatok[legnagyobb].kulcs]
+                    legnagyobb = i
+        if legnagyobb < 0
+            continue
+        k := kapcsolatok[legnagyobb]
+        x: [float] = [0.0, 0.0, 0.0, 0.0, 0.0, za, 0.0, 0.0, 0.0, 0.0]
+        if ssh_idegen
+            x[7] = 1.0
+        if k.folyamat == "?"
+            x[9] = 1.0
+        p := pontoz(x)
+        ism := "B|" + fk
+        if p >= kuszob and not megbizhato.van(k.tavoli_ip) and not tanulo_fazis()
+            if korok - riasztva.kap(ism, -60) >= 60
+                riasztva[ism] = korok
+                riasztas_korok.push(korok)
+                esemenyek.push(Esemeny(kapcsolat: k, jellemzok: x, pont: p, okok: okok(x), ora: ora))
+    riasztasi_ritmus()
+    elozo_kulcsok = most_kulcsok
+    elozo_bajt = most_bajt
+    return esemenyek
+
+# --- visszajelzés: így fejleszti magát a modell ---
+pub fn visszajelzes(e: Esemeny, veszelyes: bool)
+    if veszelyes
+        valodi_db = valodi_db + 1
+        lepes(e.jellemzok, 1.0, VISSZAJELZES_RATA)
+        kuszob = korlat(kuszob - 0.02, 0.35, 0.95)
+        tilt(e.kapcsolat.tavoli_ip)
+    else
+        hamis_db = hamis_db + 1
+        lepes(e.jellemzok, 0.0, VISSZAJELZES_RATA)
+        kuszob = korlat(kuszob + 0.02, 0.35, 0.95)
+        megjegyez(e.kapcsolat, e.ora)
+
+# Egy SSH-incidens IP-jének minden friss kapcsolata veszélyesnek tanulódik.
+pub fn ip_veszelyes(ip: string) -> int
+    n := 0
+    for e in naplo_esemenyek
+        if e.kapcsolat.tavoli_ip == ip
+            lepes(e.jellemzok, 1.0, VISSZAJELZES_RATA * 0.5)
+            n = n + 1
+    tilt(ip)
+    return n
+
+# Riasztás-nullázás: az ismétlésszűrő és az óránkénti riasztásszámláló törlése
+# (a súlyok, a küszöb és az alapvonal megmarad).
+pub fn riasztasok_nullazasa()
+    riasztva = {}
+    riasztas_korok = []
+
+pub fn tilt(ip: string)
+    tiltott[ip] = true
+    tiltott_halok[halozat_elotag(ip)] = true
+    if megbizhato.van(ip)
+        megbizhato.torol(ip)
+
+pub fn felold(ip: string)
+    if tiltott.van(ip)
+        tiltott.torol(ip)
+    tiltott_halok = {}
+    for t in tiltott.kulcsok()
+        tiltott_halok[halozat_elotag(t)] = true
+
+pub fn bizalom(ip: string)
+    megbizhato[ip] = true
+    felold(ip)
+
+# --- állapot kiírása ---
+pub fn osszegzes() -> [string]
+    ki: [string] = []
+    fazis := "éles figyelés"
+    if tanulo_fazis()
+        fazis = "tanulási fázis (még " + string(hatralevo_tanulas()) + " kör)"
+    ki.push("hálózati modell: " + string(korok) + " kör, " + fazis)
+    ki.push("  küszöb: " + tized(kuszob, 3) + "   eltolás: " + tized(eltolas, 3) +
+        "   visszajelzés: " + string(valodi_db) + " valódi, " + string(hamis_db) + " hamis")
+    for i, nev in JELLEMZOK
+        ki.push("  súly  " + seged.igazit(nev, 30) + tized(sulyok[i], 3))
+    ki.push("  ismert elemek: " + string(len(szamlalo)) + ", mozgóátlagok: " + string(len(atlag)) +
+        ", tiltott IP: " + string(len(tiltott)) + ", megbízható IP: " + string(len(megbizhato)))
+    return ki
+
+# --- mentés / betöltés (soronként: típus TAB kulcs TAB érték) ---
+pub fn ment() -> string
+    sorok: [string] = ["V\t1", "B\t" + string(eltolas), "K\t" + string(kuszob), "R\t" + string(korok),
+        "J\t" + string(valodi_db) + "\t" + string(hamis_db)]
+    for i, w in sulyok
+        sorok.push("W\t" + string(i) + "\t" + string(w))
+    ritkit := len(szamlalo) > 200000
+    for k, n in szamlalo
+        if ritkit and n <= 1
+            continue
+        sorok.push("S\t" + k + "\t" + string(n))
+    for k, m in atlag
+        sorok.push("A\t" + k + "\t" + string(m) + "\t" + string(szoras2.kap(k, 1.0)))
+    for ip in megbizhato.kulcsok()
+        sorok.push("M\t" + ip)
+    for ip in tiltott.kulcsok()
+        sorok.push("T\t" + ip)
+    return sorok.osszefuz("\n") + "\n"
+
+pub fn betolt(szoveg: string)
+    for sor in szoveg.darabol("\n")
+        r := sor.darabol("\t")
+        if len(r) < 2
+            continue
+        t := r[0]
+        if t == "B"
+            eltolas = tort(r[1])
+        elif t == "K"
+            kuszob = tort(r[1])
+        elif t == "R"
+            korok = egesz(r[1])
+        elif t == "J" and len(r) >= 3
+            valodi_db = egesz(r[1])
+            hamis_db = egesz(r[2])
+        elif t == "W" and len(r) >= 3
+            i := egesz(r[1])
+            if i >= 0 and i < len(sulyok)
+                sulyok[i] = tort(r[2])
+        elif t == "S" and len(r) >= 3
+            szamlalo[r[1]] = egesz(r[2])
+        elif t == "A" and len(r) >= 4
+            atlag[r[1]] = tort(r[2])
+            szoras2[r[1]] = tort(r[3])
+        elif t == "M"
+            megbizhato[r[1]] = true
+        elif t == "T"
+            tilt(r[1])

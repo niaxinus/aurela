@@ -1,0 +1,47 @@
+# Szótárak.
+
+test "beszúrás, olvasás, felülírás"
+    korok: {string: int} = {}
+    korok["Anna"] = 31
+    korok["Béla"] = 40
+    korok["Anna"] = 32
+    assert korok["Anna"] == 32
+    assert len(korok) == 2
+
+test "van, kap, torol"
+    m := {"a": 1, "b": 2}
+    assert m.van("a")
+    assert not m.van("c")
+    assert m.kap("c", 0) == 0
+    assert m.kap("b", 0) == 2
+    m.torol("a")
+    assert not m.van("a")
+    assert len(m) == 1
+
+test "bejárás beszúrási sorrendben"
+    m: {string: int} = {}
+    m["z"] = 1
+    m["a"] = 2
+    m["k"] = 3
+    assert m.kulcsok() == ["z", "a", "k"]
+    assert m.ertekek() == [1, 2, 3]
+    sor := ""
+    osszeg := 0
+    for k, v in m
+        sor = sor + k
+        osszeg = osszeg + v
+    assert sor == "zak"
+    assert osszeg == 6
+
+test "egész és logikai kulcs"
+    n := {1: "egy", 2: "kettő"}
+    assert n[2] == "kettő"
+    b := {true: 1, false: 0}
+    assert b[true] == 1
+
+test "értékszemantika"
+    a := {"x": 1}
+    b := a
+    b["x"] = 2
+    assert a["x"] == 1
+    assert b["x"] == 2

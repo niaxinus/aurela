@@ -1,0 +1,7 @@
+# hiba: 7:9: a(z) 'A' változatnak 1 mezője van, a minta 2 nevet köt
+enum E
+    A(int)
+fn main()
+    e := E.A(1)
+    match e
+        A(x, y) => return

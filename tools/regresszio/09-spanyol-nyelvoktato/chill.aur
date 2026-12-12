@@ -1,0 +1,165 @@
+module chill
+use io (print)
+use ido
+use konzol
+use adatbazis (q)
+use hang
+use tanulas (Kartya, peldak)
+use math
+
+# Chillout mód: csak hallgatni kell. A program magától, egymás után felolvassa a szavakat:
+# a spanyol szó → magyar jelentés → példamondatok spanyolul és magyarul.
+# Körbe-körbe megy (minden kör előtt újrakeverve), amíg Entert nem nyomsz.
+
+allj := false        # Enter érkezett: le kell állni
+
+const SZUNET_SZOK = 500        # ms a szó és a jelentés között
+const SZUNET_MONDAT = 800      # ms a mondatok között
+const SZUNET_KARTYA = 1500     # ms két szó között
+
+# A háttérben figyeli a billentyűzetet; az első Enter (vagy a bemenet vége) leállítja a módot.
+async fn figyel()
+    s := await io.sor()
+    allj = true
+    hang.csend()
+
+fn leallitva() -> bool
+    return allj
+
+# Felolvas, de Enterre azonnal elhallgat. Hamis, ha le kell állni.
+async fn mond(nyelv: string, szoveg: string, szunet: int) -> bool
+    if leallitva()
+        return false
+    hang.mond(nyelv, szoveg)
+    while hang.szol() and not leallitva()
+        await ido.var(80)
+    if leallitva()
+        hang.csend()
+        return false
+    eltelt := 0
+    while eltelt < szunet and not leallitva()
+        await ido.var(100)
+        eltelt = eltelt + 100
+    return not leallitva()
+
+fn tema_feltetel(tema: string) -> string
+    if tema == ""
+        return ""
+    return " AND s.tema=" + q(tema)
+
+pub async fn indit()
+    konzol.torol()
+    konzol.cim("Chillout – csak hallgasd")
+    if not hang.elerheto()
+        print("  " + konzol.piros("Ehhez az espeak-ng kell") + konzol.halvany(" (Arch: pacman -S espeak-ng)."))
+        await konzol.enter("  [Enter] vissza ")
+        return
+    if not hang.aktiv()
+        print("  A felolvasás ki van kapcsolva – a Beállítások 5. pontjában kapcsolhatod be.")
+        await konzol.enter("  [Enter] vissza ")
+        return
+    tema := await adatbazis.beallitas("tema", "")
+    print("  Hátradőlhetsz: a program magától mondja a szavakat spanyolul és magyarul,")
+    print("  a példamondatokkal együtt. Megállítás: Enter.")
+    print("")
+    print("  1)  a már bemutatott szavak (amiket a szókártyákon láttál)")
+    print("  2)  csak a nehéz szavak (rövid időköz vagy volt már „nem tudtam”)")
+    print("  3)  a következő, még nem látott szavak (előhallgatás)")
+    print("  0)  vissza")
+    if tema != ""
+        print("")
+        print(konzol.halvany("  Téma: " + tema + " (a Beállításokban módosítható)"))
+    print("")
+    mod := await konzol.valaszt("  Választás: ", 3)
+    if mod <= 0
+        return
+    sql := ("SELECT s.id, s.es, s.hu, s.tema, s.szofaj FROM szavak s JOIN tanulas t ON t.szo_id=s.id WHERE 1=1" +
+        tema_feltetel(tema))
+    if mod == 2
+        sql = sql + " AND (t.intervallum < 3 OR t.hibas > 0)"
+    elif mod == 3
+        sql = ("SELECT s.id, s.es, s.hu, s.tema, s.szofaj FROM szavak s LEFT JOIN tanulas t ON t.szo_id=s.id " +
+            "WHERE t.szo_id IS NULL" + tema_feltetel(tema) + " ORDER BY s.id LIMIT 20")
+    if mod != 3
+        sql = sql + " ORDER BY random() LIMIT 300"
+    sorok := await adatbazis.lekerdez(sql) else e =>
+        print(konzol.piros("Adatbázis-hiba: " + e))
+        return
+    if len(sorok) == 0
+        if mod == 3
+            print("  Nincs több új szó ebben a témában.")
+        else
+            print("  Még nincs ilyen szó – előbb tanulj néhányat a szókártyákkal (1. menüpont),")
+            print("  vagy válaszd a 3. lehetőséget (előhallgatás).")
+        await konzol.enter("  [Enter] vissza ")
+        return
+    kartyak: [Kartya] = []
+    for m in sorok
+        azon := m[0].egesz() else => 0
+        kartyak.push(Kartya(id: azon, es: m[1], hu: m[2], tema: m[3], szofaj: m[4], uj: false,
+            ismetles: 0, konnyuseg: 2.5, intervallum: 0.0))
+
+    allj = false
+    figyelo := figyel()
+    elhangzott := 0
+    kor := 1
+    while not leallitva()
+        for i, k in kartyak
+            if leallitva()
+                break
+            await egy_szo(k, i + 1, len(kartyak), kor)
+            if not leallitva()
+                elhangzott = elhangzott + 1
+        kor = kor + 1
+        if not leallitva()
+            kartyak = ujrakever(kartyak)
+    await figyelo
+    hang.csend()
+    if elhangzott > 0
+        await adatbazis.vegrehajt("INSERT INTO naplo(ido,nap,mod,ertekeles) VALUES(unixepoch(),date('now','localtime'),'chill'," +
+            string(elhangzott) + ");") else => print("")
+    konzol.torol()
+    konzol.cim("Chillout – vége")
+    print("  Meghallgatott szavak: " + konzol.felkover(string(elhangzott)))
+    print("")
+    await konzol.enter("  [Enter] vissza a menübe ")
+
+async fn egy_szo(k: Kartya, sorszam: int, osszes: int, kor: int)
+    mondatok := await peldak(k, 2)
+    konzol.torol()
+    konzol.cim("Chillout ♫")
+    fej := "  " + string(sorszam) + "/" + string(osszes)
+    if kor > 1
+        fej = fej + "   " + string(kor) + ". kör"
+    print(konzol.halvany(fej + "   " + k.tema + " · " + k.szofaj + "        [Enter] megállítás"))
+    print("")
+    konzol.kartya(["", k.es, "", k.hu, ""], 50)
+    print("")
+    if not await mond("es", k.es, SZUNET_SZOK)
+        return
+    if not await mond("hu", k.hu, SZUNET_MONDAT)
+        return
+    for m in mondatok
+        print("    " + konzol.lila("♪ ") + konzol.kek(m[0]))
+        if not await mond("es", m[0], SZUNET_SZOK)
+            return
+        if len(m) > 1
+            print("      " + konzol.halvany(m[1]))
+            if not await mond("hu", m[1], SZUNET_MONDAT)
+                return
+    eltelt := 0
+    while eltelt < SZUNET_KARTYA and not leallitva()
+        await ido.var(100)
+        eltelt = eltelt + 100
+
+# Új sorrend a következő körre (Fisher–Yates).
+fn ujrakever(xs: [Kartya]) -> [Kartya]
+    ki := xs
+    i := len(ki) - 1
+    while i > 0
+        j := math.veletlen_egesz(0, i + 1)
+        t := ki[i]
+        ki[i] = ki[j]
+        ki[j] = t
+        i = i - 1
+    return ki

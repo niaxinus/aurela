@@ -1,0 +1,5 @@
+# hiba: 5:10: a függvény 2 argumentumot vár, de az async(…) 1 argumentumot ad át
+fn f(a: int, b: int) -> int
+    return a + b
+fn main()
+    t := async(f, 1)

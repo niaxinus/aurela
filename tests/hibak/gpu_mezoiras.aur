@@ -1,0 +1,9 @@
+# hiba: 9:33: ez a függvény nem futtatható GPU-n: rekordmező írása (6. sor)
+use gpu
+packed record P
+    a: u8
+fn f(p: P) -> int
+    p.a = u8(1)
+    return 1
+fn main()
+    a := gpu.map([P(a: u8(1))], f)

@@ -1,0 +1,184 @@
+module neuralis
+use io (print)
+use math
+use konzol
+
+# Egy apró neurális háló (2 bemenet → 4 rejtett neuron → 1 kimenet, szigmoid aktiváció),
+# amely visszaterjesztéssel (backpropagation) megtanulja a XOR függvényt.
+# A XOR-t egyetlen neuron nem tudja megtanulni – ehhez kell a rejtett réteg.
+
+const REJTETT = 4
+const KOROK = 6000
+const TANULASI_RATA = 0.8
+const BEMENETEK: [float] = [0.0, 0.0, 0.0, 1.0, 1.0, 0.0, 1.0, 1.0]
+const ELVART: [float] = [0.0, 1.0, 1.0, 0.0]
+
+# A háló súlyai. A w1[j * 2 + i] az i. bemenet és a j. rejtett neuron közti súly.
+record Halo
+    w1: [float]
+    b1: [float]
+    w2: [float]
+    b2: float
+
+fn szigmoid(x: float) -> float
+    return 1.0 / (1.0 + math.exp(-x))
+
+fn kis_veletlen() -> float
+    return math.veletlen() * 2.0 - 1.0
+
+fn uj_halo() -> Halo
+    w1: [float] = []
+    b1: [float] = []
+    w2: [float] = []
+    for j in 0..REJTETT
+        w1.push(kis_veletlen())
+        w1.push(kis_veletlen())
+        b1.push(kis_veletlen())
+        w2.push(kis_veletlen())
+    return Halo(w1: w1, b1: b1, w2: w2, b2: kis_veletlen())
+
+# Előreterjesztés: a rejtett réteg aktivációi, a lista utolsó eleme a kimenet.
+fn elore(h: Halo, x1: float, x2: float) -> [float]
+    akt: [float] = []
+    osszeg := h.b2
+    for j in 0..REJTETT
+        r := szigmoid(h.w1[j * 2] * x1 + h.w1[j * 2 + 1] * x2 + h.b1[j])
+        akt.push(r)
+        osszeg = osszeg + h.w2[j] * r
+    akt.push(szigmoid(osszeg))
+    return akt
+
+fn kimenet(h: Halo, x1: float, x2: float) -> float
+    akt := elore(h, x1, x2)
+    return akt[REJTETT]
+
+# Átlagos négyzetes hiba a négy tanítópéldán.
+fn veszteseg(h: Halo) -> float
+    s := 0.0
+    for k in 0..4
+        d := kimenet(h, BEMENETEK[k * 2], BEMENETEK[k * 2 + 1]) - ELVART[k]
+        s = s + d * d
+    return s / 4.0
+
+# Egy tanítókör: mind a négy példára egy-egy gradiens-lépés.
+fn tanit_kor(h: Halo) -> Halo
+    w1 := h.w1
+    b1 := h.b1
+    w2 := h.w2
+    b2 := h.b2
+    for k in 0..4
+        x1 := BEMENETEK[k * 2]
+        x2 := BEMENETEK[k * 2 + 1]
+        akt := elore(Halo(w1: w1, b1: b1, w2: w2, b2: b2), x1, x2)
+        o := akt[REJTETT]
+        delta_ki := (o - ELVART[k]) * o * (1.0 - o)
+        for j in 0..REJTETT
+            r := akt[j]
+            delta_r := delta_ki * w2[j] * r * (1.0 - r)
+            w2[j] = w2[j] - TANULASI_RATA * delta_ki * r
+            w1[j * 2] = w1[j * 2] - TANULASI_RATA * delta_r * x1
+            w1[j * 2 + 1] = w1[j * 2 + 1] - TANULASI_RATA * delta_r * x2
+            b1[j] = b1[j] - TANULASI_RATA * delta_r
+        b2 = b2 - TANULASI_RATA * delta_ki
+    return Halo(w1: w1, b1: b1, w2: w2, b2: b2)
+
+fn igazsagtabla(h: Halo)
+    print("     x₁  x₂  │ elvárt │ a háló válasza")
+    print("    ─────────┼────────┼─────────────────────────────")
+    for k in 0..4
+        x1 := BEMENETEK[k * 2]
+        x2 := BEMENETEK[k * 2 + 1]
+        o := kimenet(h, x1, x2)
+        jo := (o > 0.5) == (ELVART[k] > 0.5)
+        jel := konzol.szin("32", "✔")
+        if not jo
+            jel = konzol.szin("31", "✖")
+        print("      " + string(int(x1)) + "   " + string(int(x2)) + "  │   " + string(int(ELVART[k]))
+              + "    │ " + konzol.tizedes(o, 3) + "  " + konzol.sav(o, 16) + " " + jel)
+
+# A háló „gondolkodásának” térképe a teljes [0, 1] × [0, 1] négyzeten.
+fn hoterkep(h: Halo)
+    arnyalat := [" ", "·", ":", "-", "=", "+", "*", "#", "%", "@"]
+    print("    A kimenet a teljes bemeneti négyzeten (üres: 0, @: 1):")
+    print("")
+    for sor in 0..11
+        x2 := 1.0 - float(sor) / 10.0
+        s := ""
+        for oszlop in 0..31
+            x1 := float(oszlop) / 30.0
+            o := kimenet(h, x1, x2)
+            i := int(o * 9.999)
+            s = s + arnyalat[i]
+        bal := "     "
+        if sor == 0
+            bal = " x₂=1"
+        elif sor == 10
+            bal = " x₂=0"
+        print(konzol.halvany(bal) + " │" + konzol.szin("33", s) + "│")
+    print("        x₁=0" + " ".ismetel(21) + "x₁=1")
+
+pub async fn bemutato()
+    konzol.cim("Neurális háló: a XOR megtanulása")
+    print("  A XOR igaz, ha pontosan az egyik bemenet 1. Egyetlen neuron ezt nem tudja")
+    print("  megtanulni, mert az igaz és hamis pontok egy egyenessel nem választhatók szét.")
+    print("  Ezért a háló felépítése: 2 bemenet → " + string(REJTETT) + " rejtett neuron → 1 kimenet.")
+    print("")
+    h := uj_halo()
+    print(konzol.kiemel("  Tanítás előtt") + " (véletlen súlyokkal):")
+    igazsagtabla(h)
+    print("")
+    await konzol.beker(konzol.halvany("  [Enter: tanítás indítása] "))
+
+    proba := 1
+    while true
+        print("")
+        print("  Tanítás: " + string(KOROK) + " kör, tanulási ráta " + konzol.tizedes(TANULASI_RATA, 2)
+              + "  (" + string(proba) + ". próbálkozás)")
+        kezdo := veszteseg(h)
+        for kor in 0..KOROK + 1
+            if kor % 500 == 0
+                v := veszteseg(h)
+                print("    " + konzol.jobbra(string(kor), 5) + ". kör   hiba: "
+                      + konzol.tizedes(v, 5) + "  " + konzol.sav(v / kezdo, 30))
+                await konzol.tunodik("", 60)
+            if kor < KOROK
+                h = tanit_kor(h)
+        if veszteseg(h) < 0.01 or proba >= 3
+            break
+        print("")
+        print(konzol.szin("33", "  ⚠ A háló egy helyi minimumba ragadt – új, véletlen kezdősúlyokkal újrakezdem."))
+        h = uj_halo()
+        proba = proba + 1
+
+    print("")
+    print(konzol.kiemel("  Tanítás után:"))
+    igazsagtabla(h)
+    print("")
+    hoterkep(h)
+    print("")
+    print("  A tanult súlyok (bemenet → rejtett):")
+    for j in 0..REJTETT
+        print("    neuron " + string(j + 1) + ":  w = (" + konzol.jobbra(konzol.tizedes(h.w1[j * 2], 2), 6) + ", "
+              + konzol.jobbra(konzol.tizedes(h.w1[j * 2 + 1], 2), 6) + ")   eltolás "
+              + konzol.jobbra(konzol.tizedes(h.b1[j], 2), 6) + "   → kimenet súlya "
+              + konzol.jobbra(konzol.tizedes(h.w2[j], 2), 6))
+    print("")
+    print("  Próbáld ki magad! Adj meg két számot 0 és 1 között (pl. „0.9 0.2”), Enter: vissza.")
+    while true
+        be := await konzol.beker("  x₁ x₂> ")
+        if be == ""
+            return
+        darabok := be.csere(",", ".").darabol("")
+        if len(darabok) != 2
+            print("  Két számot kérek, szóközzel elválasztva.")
+            continue
+        x1 := darabok[0].tort() else => -1.0
+        x2 := darabok[1].tort() else => -1.0
+        if x1 < 0.0 or x2 < 0.0
+            print("  Ezek nem érvényes nemnegatív számok.")
+            continue
+        o := kimenet(h, x1, x2)
+        valasz := "0 (hamis)"
+        if o > 0.5
+            valasz = "1 (igaz)"
+        print("    → " + konzol.tizedes(o, 4) + "  " + konzol.sav(o, 20) + "  tipp: " + valasz)

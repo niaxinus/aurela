@@ -1,0 +1,5 @@
+# hiba: 3:5: a match nem teljes: egy '_' ág kell (a többi ennesre); az őrfeltételes (when) ág nem számít bele
+fn main()
+    match (1, :ok)
+        (1, x) when x == :ok => return
+        (_, _) when true => return

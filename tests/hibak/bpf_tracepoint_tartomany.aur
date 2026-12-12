@@ -1,0 +1,9 @@
+# hiba: 5:15: a tracepoint mezőjének eltolása 0 … 4096 lehet, nem 5000
+use bpf
+@bpf("tracepoint/syscalls/sys_enter_getpid")
+fn figyel(tp: bpf.Tracepoint) -> int
+    if tp.i32(5000) == 1
+        return 1
+    return 0
+fn main()
+    x := 1

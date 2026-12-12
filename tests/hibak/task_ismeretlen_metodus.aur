@@ -1,0 +1,5 @@
+# hiba: 5:11: a feladatnak (Task) nincs 'join' metódusa (van: get, wait, wait_for, kesz)
+use ido
+fn main()
+    t := ido.var(1)
+    t.join()

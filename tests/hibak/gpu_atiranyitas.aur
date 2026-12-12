@@ -1,0 +1,8 @@
+# hiba: 8:26: ez a függvény nem futtatható GPU-n: átirányítás (>, >>, <, 2>) (5. sor)
+use gpu
+use io
+fn f(x: int) -> int
+    io.print(x) > "ki.txt"
+    return x
+fn main()
+    a := gpu.map([1, 2], f)

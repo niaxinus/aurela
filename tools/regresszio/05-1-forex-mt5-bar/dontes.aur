@@ -1,0 +1,35 @@
+module dontes
+use beallitas
+
+# Döntés egy új bar nyitásakor. A robot csak javasol: az EA minden parancsot újra ellenőriz.
+
+pub record Jel
+    jel: int             # a modell jele (1 vétel, -1 eladás, 0 nincs) – ez nyit virtuális kötést
+    irany: int           # éles belépés: a jel, ha a kapu is átengedi, különben 0
+    ok: string
+    biztossag: float     # max(p, 1-p)
+    elony: float         # várható nyereség pontban, a spread után
+
+# p: annak a valószínűsége, hogy a következő bar emelkedő lesz.
+# mozgas_pont: az átlagos |close − open| pontban. Várható érték: (2·biztosság − 1)·mozgás − spread.
+pub fn ertekel(b: beallitas.Beallitas, p: float, mozgas_pont: float, spread_pont: float,
+               tanult: int, virt_db: int, virt_atlag: float) -> Jel
+    irany := 1
+    biz := p
+    if p < 0.5
+        irany = -1
+        biz = 1.0 - p
+    ev := (2.0 * biz - 1.0) * mozgas_pont - spread_pont
+    if tanult < b.min_tanult
+        return Jel(jel: 0, irany: 0, ok: "még tanul", biztossag: biz, elony: ev)
+    if biz < b.biztos
+        return Jel(jel: 0, irany: 0, ok: "nem elég biztos", biztossag: biz, elony: ev)
+    if spread_pont > b.max_spread_pont
+        return Jel(jel: 0, irany: 0, ok: "nagy spread", biztossag: biz, elony: ev)
+    if ev < b.min_elony_pont
+        return Jel(jel: 0, irany: 0, ok: "kicsi előny", biztossag: biz, elony: ev)
+    if virt_db < b.min_virt
+        return Jel(jel: irany, irany: 0, ok: "kevés virtuális kötés", biztossag: biz, elony: ev)
+    if virt_atlag < b.min_virt_atlag
+        return Jel(jel: irany, irany: 0, ok: "gyenge virtuális eredmény", biztossag: biz, elony: ev)
+    return Jel(jel: irany, irany: irany, ok: "jel", biztossag: biz, elony: ev)

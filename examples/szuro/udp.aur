@@ -1,0 +1,94 @@
+# UDP-socketek a szűrő önellenőrzéséhez (a `halo` modul a 2.5-ben jön; addig a libc-n át).
+# Csak ez a modul lát nyers mutatót; kifelé számokat, szöveget és hibaértéket ad.
+unsafe module udp
+use memoria
+use bit
+
+extern "C" fn socket(tartomany: i32, tipus: i32, protokoll: i32) -> i32
+extern "C" fn bind(fd: i32, cim: mutato, hossz: u32) -> i32
+extern "C" fn sendto(fd: i32, adat: bajtok, hossz: u64, jelzok: i32, cim: mutato, cimhossz: u32) -> int
+extern "C" fn recvfrom(fd: i32, puffer: mutato, hossz: u64, jelzok: i32, cim: mutato, cimhossz: mutato) -> int
+extern "C" fn close(fd: i32) -> i32
+extern "C" fn ioctl(fd: i32, keres: u64, arg: mutato) -> i32
+
+const AF_INET = 2
+const SOCK_DGRAM = 2
+const MSG_DONTWAIT = 64
+const SIOCGIFFLAGS = 0x8913
+const SIOCSIFFLAGS = 0x8914
+
+# struct sockaddr_in: család (gépi sorrend), port és cím (hálózati sorrend)
+fn sockaddr(ip: u32, port: int) -> mutato
+    p := memoria.foglal(16)
+    memoria.ir_u8(p, u8(AF_INET))
+    memoria.ir_u8(memoria.eltol(p, 2), u8(port / 256))
+    memoria.ir_u8(memoria.eltol(p, 3), u8(port % 256))
+    x := int(ip)
+    memoria.ir_u8(memoria.eltol(p, 4), u8(x / 16777216))
+    memoria.ir_u8(memoria.eltol(p, 5), u8(x / 65536 % 256))
+    memoria.ir_u8(memoria.eltol(p, 6), u8(x / 256 % 256))
+    memoria.ir_u8(memoria.eltol(p, 7), u8(x % 256))
+    return p
+
+# a hálózati felület bekapcsolása (IFF_UP), pl. a loopbacké a rendszer indulása után
+pub fn felulet_fel(nev: string) -> !
+    s := socket(i32(AF_INET), i32(SOCK_DGRAM), 0)
+    if s < 0
+        return hiba("nem nyitható socket")
+    ifreq := memoria.foglal(40)
+    memoria.ir_bajtok(ifreq, bajtok(nev))
+    jelzok := memoria.eltol(ifreq, 16)
+    if ioctl(s, u64(SIOCGIFFLAGS), ifreq) != 0
+        memoria.felszabadit(ifreq)
+        close(s)
+        return hiba("nincs ilyen felület: " + nev)
+    memoria.ir_u8(jelzok, u8(bit.vagy(int(memoria.olvas_u8(jelzok)), 1)))
+    rc := ioctl(s, u64(SIOCSIFFLAGS), ifreq)
+    memoria.felszabadit(ifreq)
+    close(s)
+    if rc != 0
+        return hiba("a felület nem kapcsolható be: " + nev)
+
+# UDP-socket a megadott címen és porton (0: bármelyik port)
+pub fn nyit(ip: u32, port: int) -> int!
+    s := socket(i32(AF_INET), i32(SOCK_DGRAM), 0)
+    if s < 0
+        return hiba("nem nyitható socket")
+    cim := sockaddr(ip, port)
+    rc := bind(s, cim, 16)
+    memoria.felszabadit(cim)
+    if rc != 0
+        close(s)
+        return hiba("a cím nem köthető a sockethez")
+    return int(s)
+
+pub fn kuld(s: int, ip: u32, port: int, uzenet: string) -> !
+    cim := sockaddr(ip, port)
+    adat := bajtok(uzenet)
+    n := sendto(i32(s), adat, u64(len(adat)), 0, cim, 16)
+    memoria.felszabadit(cim)
+    if n < 0
+        return hiba("a csomag nem küldhető el")
+
+# egy várakozó csomag (várakozás nélkül): a küldő címe és a tartalom; hiba, ha nincs csomag
+pub fn fogad(s: int) -> (u32, string)!
+    puffer := memoria.foglal(2048)
+    cim := memoria.foglal(16)
+    hossz := memoria.foglal(4)
+    memoria.ir_u32(hossz, 16)
+    n := recvfrom(i32(s), puffer, 2048, i32(MSG_DONTWAIT), cim, hossz)
+    if n < 0
+        memoria.felszabadit(puffer)
+        memoria.felszabadit(cim)
+        memoria.felszabadit(hossz)
+        return hiba("nincs csomag")
+    tartalom := memoria.olvas_bajtok(puffer, n)
+    ip := memoria.olvas_bajtok(memoria.eltol(cim, 4), 4)
+    memoria.felszabadit(puffer)
+    memoria.felszabadit(cim)
+    memoria.felszabadit(hossz)
+    szoveg := tartalom.szoveg() else => ""
+    return (ip.u32_be(0), szoveg)
+
+pub fn bezar(s: int)
+    close(i32(s))

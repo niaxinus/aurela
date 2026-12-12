@@ -1,0 +1,32 @@
+module main
+use io
+
+# Newton-módszer négyzetgyökre
+fn gyok(x: float) -> float
+    becsles := x / 2.0
+    lepes := 0
+    while lepes < 20
+        becsles = (becsles + x / becsles) / 2.0
+        lepes = lepes + 1
+    return becsles
+
+fn koszon(nyelv: string) -> string
+    if nyelv == "hu"
+        return "Szia!"
+    elif nyelv == "en"
+        return "Hello!"
+    return "?"
+
+fn main()
+    terulet: float = 2.0
+    io.print(gyok(terulet))
+    io.print(gyok(16.0))
+    io.print(float(7) / 2.0)
+    io.print(int(3.99))
+    io.print(1.5e3)
+    kesz := gyok(9.0) == 3.0
+    io.print(kesz)
+    io.print(not kesz)
+    io.print(koszon("hu"))
+    io.print(koszon("en"))
+    io.print(int(true) + int(false))

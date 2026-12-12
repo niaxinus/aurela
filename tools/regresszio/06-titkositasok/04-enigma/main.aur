@@ -1,0 +1,604 @@
+module main
+use io (print, sor)
+use bit
+use fajl
+use ido
+use math
+use rendszer
+use seged
+use sha256
+use kulcs
+use veletlen
+use aes
+use enigma
+use atiras
+use csomag
+
+# ENIGMA – a német haditengerészet (U-Bootok) M4-es és M3-as rejtjelzőgépe, AES-256 utólapozással.
+#
+#   szöveg ──► történelmi átírás (A–Z, X, Y) ──► Enigma ──► 5 betűs rádiócsoportok   (csak Enigma)
+#   fájl   ──► bájt → 2 betű ──► Enigma ──► AES-256-CTR + HMAC-SHA256                (veszteségmentes)
+#
+#   enigma                                     interaktív menü
+#   enigma uzenet [szöveg]  + kulcslap         rádióüzenet írása (csak Enigma)
+#   enigma olvas [csoportok] + kulcslap        rádióüzenet olvasása
+#   enigma gep <betűk>      + kulcslap         a gép kézi gépelése az alapállásból
+#   enigma titkosit <be> <ki> [kulcslap] [-j jelszó]
+#   enigma visszafejt <be> <ki> [kulcslap] [-j jelszó]
+#   enigma kulcslap [--gep M3|M4]              véletlen napi kulcs sorsolása
+#   enigma onteszt
+#
+#   kulcslap: --gep M4 --ukw B --rotorok "Beta II IV I" --gyuruk AAAV
+#             --dugok "AT BL DF GJ HM NW OP QY RZ VX" --alap VJNA       (-u: rögzített üzenetkulcs)
+
+jelszo_arg := ""
+uk_arg := ""
+gep_arg := ""
+ures_sorok := 0
+van_kezi := false
+napi := enigma.Beallitas(modell: 4, ukw: "B", rotorok: [], gyuruk: [], dugok: [], alap: [])
+
+fn sugo()
+    print("ENIGMA M4/M3 – a német tengeralattjárók rejtjelzőgépe, AES-256 utólapozással")
+    print("")
+    print("  uzenet [szöveg]           rádióüzenet írása (csak Enigma, kézi napi kulccsal)")
+    print("  olvas [csoportok]         rádióüzenet olvasása (az első csoport a jelző)")
+    print("  gep <betűk>               a gép gépelése az alapállásból (lámpák)")
+    print("  titkosit   <be> <ki>      fájl: bájtok → Enigma → AES-256-CTR + HMAC")
+    print("  visszafejt <be> <ki>      fájl visszafejtése")
+    print("  kulcslap                  véletlen napi kulcs sorsolása")
+    print("  onteszt                   beépített tesztek (valódi háborús üzenetekkel)")
+    print("  (argumentum nélkül: interaktív menü)")
+    print("")
+    print("  napi kulcs (kulcslap):  --gep M4|M3  --ukw B|C  --rotorok \"Beta II IV I\"")
+    print("     --gyuruk AAAV (vagy \"01 01 01 22\")  --dugok \"AT BL DF …\"  --alap VJNA")
+    print("  -j <jelszó>   az AES-réteg jelszava (ha nincs kulcslap, a napi kulcs is ebből jön)")
+    print("  -u <betűk>    rögzített üzenetkulcs a véletlen helyett")
+
+# ── bemenet ──────────────────────────────────────────────────────────────────
+
+async fn beolvas(kerdes: string) -> string
+    if kerdes != ""
+        print(kerdes)
+    t0 := ido.most()
+    s := await sor()
+    # a bemenet vége (Ctrl+D) azonnal visszatérő üres sorokként jelentkezik
+    if s == "" and ido.most() - t0 < 20
+        ures_sorok = ures_sorok + 1
+        if ures_sorok >= 5
+            print("")
+            print("(a bemenet véget ért)")
+            io.kilep(0)
+    else
+        ures_sorok = 0
+    return s.csere("\n", "")
+
+# Több sor a bemenet végéig (fájlból / csőből).
+async fn mind_beolvas() -> string
+    sorok: [string] = []
+    while true
+        s := await sor()
+        if s == ""
+            return sorok.osszefuz("\n")
+        sorok.push(s.csere("\n", ""))
+
+# Több sor az első üres sorig (interaktívan).
+async fn bekezdes(kerdes: string) -> string
+    print(kerdes + " (üres sorral zárva)")
+    sorok: [string] = []
+    while true
+        s := await beolvas("")
+        if s.levag() == ""
+            return sorok.osszefuz("\n")
+        sorok.push(s)
+
+async fn jelszo_beker(megerosit: bool) -> string!
+    if jelszo_arg != ""
+        return jelszo_arg
+    print("Jelszó az AES-réteghez (nem látszik gépeléskor):")
+    kod := await rendszer.futtat("stty", ["-echo"]) else => -1
+    j1 := await beolvas("")
+    j2 := j1
+    if megerosit
+        print("Jelszó még egyszer:")
+        j2 = await beolvas("")
+    if kod == 0
+        kod = await rendszer.futtat("stty", ["echo"]) else => -1
+    if j1 == ""
+        return hiba("üres jelszó")
+    if j1 != j2
+        return hiba("a két jelszó nem egyezik")
+    return j1
+
+fn kezi_kell() -> !
+    if not van_kezi
+        return hiba("ehhez kézi napi kulcs kell (kulcslap): --rotorok \"Beta II IV I\" … "
+                    + "vagy a menü 1. pontja; sorsolni a kulcslap paranccsal lehet")
+
+# Az üzenetkulcs bájtjai: -u-ból, vagy véletlen (harmonic-rng, tartalék: math.veletlen).
+async fn uzenetkulcs_bajtok() -> [int]!
+    if uk_arg != ""
+        l := try enigma.betusor(uk_arg)
+        if len(l) != napi.modell and van_kezi
+            return hiba("az üzenetkulcs (-u) " + string(napi.modell) + " betűs kell legyen")
+        while len(l) < 4
+            l.push(0)
+        return l
+    v := await veletlen.bajtok(4)
+    if not v.harmonikus
+        print("  ⚠ " + v.forras)
+    return v.bajtok
+
+fn modell_arg() -> int
+    g := gep_arg.levag().nagybetus()
+    if g == "M3" or g == "3"
+        return 3
+    return 4
+
+# ── csak Enigma: rádióüzenet ─────────────────────────────────────────────────
+
+async fn radio_ir(szoveg: string) -> !
+    try kezi_kell()
+    betuk := atiras.tortenelmi(szoveg)
+    if len(betuk) == 0
+        return hiba("nincs titkosítható betű a szövegben")
+    ukb := try await uzenetkulcs_bajtok()
+    uk: [int] = []
+    for i in 0..napi.modell
+        uk.push(ukb[i] % 26)
+    u := try enigma.uzenet_titkosit(napi, uk, betuk)
+    print("napi kulcs: " + enigma.leiras(napi))
+    print("átírva (" + string(len(betuk)) + " betű):")
+    print(atiras.csoportok(enigma.betukke(betuk), 5))
+    print("üzenetkulcs: " + enigma.betukke(uk) + " (titkos, a kezelő választja) → alapállásban "
+          + "titkosítva a jelző: " + enigma.betukke(u.jelzo))
+    print("")
+    print("── rádióüzenet ── M" + string(napi.modell) + " · " + string(len(betuk)) + " betű ──")
+    print(enigma.betukke(u.jelzo))
+    print(atiras.csoportok(enigma.betukke(u.betuk), 5))
+
+async fn radio_olvas(s: string) -> !
+    try kezi_kell()
+    l := try enigma.betusor(s)
+    n := napi.modell
+    if len(l) <= n
+        return hiba("túl rövid: az első " + string(n) + " betű a jelző, utána jön a szöveg")
+    jelzo := l.szelet(0, n)
+    betuk := l.szelet(n, len(l))
+    uk := try enigma.uzenetkulcs_ki(napi, jelzo)
+    nyl := try enigma.uzenet_visszafejt(napi, jelzo, betuk)
+    ny := enigma.betukke(nyl)
+    print("jelző " + enigma.betukke(jelzo) + " → üzenetkulcs " + enigma.betukke(uk))
+    print("nyílt szöveg (" + string(len(ny)) + " betű):")
+    print(atiras.csoportok(ny, 5))
+    print("olvasható (becsült):")
+    print(atiras.olvashato(ny))
+
+fn gep_gepel(s: string) -> !
+    try kezi_kell()
+    l := try enigma.betusor(s)
+    g := try enigma.epit(napi)
+    e := enigma.gepel(g, l)
+    print("állás " + enigma.allas(g) + " → lámpák: " + atiras.csoportok(enigma.betukke(e.betuk), 5))
+    print("új állás: " + enigma.allas(e.gep))
+
+async fn kulcslap(modell: int) -> enigma.Beallitas
+    v := await veletlen.bajtok(enigma.SORSOL_BAJT)
+    if v.harmonikus
+        print("  forrás: " + v.forras)
+    else
+        print("  ⚠ " + v.forras)
+    b := enigma.sorsol(v.bajtok, modell)
+    print("napi kulcs: " + enigma.leiras(b))
+    print("kapcsolók:  " + enigma.kapcsolok(b))
+    return b
+
+# ── Enigma + AES ─────────────────────────────────────────────────────────────
+
+async fn titkosit_adat(adat: [int], mod: int) -> [int]!
+    jelszo := try await jelszo_beker(true)
+    jb := try await seged.szoveg_bajtjai(jelszo)
+    print("… só, IV és üzenetkulcs sorsolása")
+    v := await veletlen.bajtok(csomag.SO_HOSSZ + csomag.IV_HOSSZ + 4)
+    if v.harmonikus
+        print("  forrás: " + v.forras)
+    else
+        print("  ⚠ " + v.forras)
+    so := v.bajtok.szelet(0, csomag.SO_HOSSZ)
+    iv := v.bajtok.szelet(csomag.SO_HOSSZ, csomag.SO_HOSSZ + csomag.IV_HOSSZ)
+    ukb := v.bajtok.szelet(csomag.SO_HOSSZ + csomag.IV_HOSSZ, len(v.bajtok))
+    if uk_arg != ""
+        ukb = try await uzenetkulcs_bajtok()
+    t0 := ido.most()
+    e := try csomag.titkosit(adat, mod, jb, napi, van_kezi, ukb, so, iv)
+    forras := "kézi kulcslap"
+    if not van_kezi
+        forras = "a jelszóból és a sóból"
+    print("✔ Enigma → AES-256-CTR + HMAC: " + string(len(adat)) + " → " + string(e.betuszam)
+          + " betű → " + string(len(e.bajtok)) + " bájt  (" + string(ido.most() - t0) + " ms)")
+    print("  napi kulcs (" + forras + "): " + enigma.leiras(e.napi))
+    print("  jelző: " + enigma.betukke(e.jelzo))
+    return e.bajtok
+
+async fn visszafejt_adat(cs: [int]) -> csomag.Visszafejtett!
+    jelszo := try await jelszo_beker(false)
+    jb := try await seged.szoveg_bajtjai(jelszo)
+    t0 := ido.most()
+    v := try csomag.visszafejt(cs, jb, napi, van_kezi)
+    print("✔ visszafejtve: " + string(len(cs)) + " bájt → " + string(len(v.adat)) + "  ("
+          + string(ido.most() - t0) + " ms; HMAC és SHA-256 lenyomat rendben)")
+    print("  napi kulcs: " + enigma.leiras(v.napi) + "  · üzenetkulcs: " + enigma.betukke(v.uzenetkulcs))
+    return v
+
+async fn fajl_titkosit(be: string, ki: string) -> !
+    adat := try await fajl.olvas_bajtok(be)
+    cs := try await titkosit_adat(adat, csomag.MOD_FAJL)
+    try await fajl.ir_bajtok(ki, cs)
+    print("  mentve: " + ki)
+
+async fn fajl_visszafejt(be: string, ki: string) -> !
+    cs := try await fajl.olvas_bajtok(be)
+    v := try await visszafejt_adat(cs)
+    if v.mod == csomag.MOD_SZOVEG
+        s := enigma.betukke(v.adat)
+        try await fajl.ir(ki, s + "\n")
+        print("  (szöveg módú üzenet volt: a betűk kerültek a fájlba)")
+        print("  olvasható: " + atiras.olvashato(s))
+    else
+        try await fajl.ir_bajtok(ki, v.adat)
+    print("  mentve: " + ki)
+
+# ── önteszt ──────────────────────────────────────────────────────────────────
+
+hibak := 0
+
+fn jel(ok: bool) -> string
+    if ok
+        return "✔"
+    hibak = hibak + 1
+    return "✖"
+
+fn hexa_v(s: string) -> [int]
+    return seged.hexabol(s) else => []
+
+fn kulcs_v(gep: string, ukw: string, rotorok: string, gyuruk: string, dugok: string,
+           alap: string) -> enigma.Beallitas
+    return enigma.ertelmez(gep, ukw, rotorok, gyuruk, dugok, alap) else e =>
+        print("  ✖ kulcs: " + e)
+        hibak = hibak + 1
+        enigma.Beallitas(modell: 3, ukw: "B", rotorok: ["I", "II", "III"], gyuruk: [0, 0, 0], dugok: [],
+                         alap: [0, 0, 0])
+
+fn gepel_v(b: enigma.Beallitas, s: string) -> string
+    g := enigma.epit(b) else =>
+        return "?"
+    l := enigma.betusor(s) else => []
+    return enigma.betukke(enigma.gepel(g, l).betuk)
+
+fn veletlen_lista(n: int, also: int, felso: int) -> [int]
+    ki: [int] = []
+    for i in 0..n
+        ki.push(math.veletlen_egesz(also, felso))
+    return ki
+
+const U534_TITKOS = ("NCZWVUSXPNYMINHZXMQXSFWXWLKJAHSHNMCOCCAKUQPMKCSMHKSEINJUSBLKIOSXCKUBHMLLXCSJUSRRDVKO"
+                     + "HULXWCCBGVLIYXEOAHXRHKKFVDREWEZLXOBAFGYUJQUKGRTVUKAMEURBVEKSUHHVOYHABCJWMAKLFKLMYFV"
+                     + "NRIZRVVRTKOFDANJMOLBGFFLEOPRGTFLVRHOWOPBEKVWMUQFMPWPARMFHAGKXIIBG")
+const U534_NYILT = ("VONVONJLOOKSJHFFTTTEINSEINSDREIZWOYYQNNSNEUNINHALTXXBEIANGRIFFUNTERWASSERGEDRUECKTYWA"
+                    + "BOSXLETZTERGEGNERSTANDNULACHTDREINULUHRMARQUANTONJOTANEUNACHTSEYHSDREIYZWOZWONULGRAD"
+                    + "YACHTSMYSTOSSENACHXEKNSVIERMBFAELLTYNNNNNNOOOVIERYSICHTEINSNULL")
+const BARB_TITKOS = ("EDPUDNRGYSZRCXNUYTPOMRMBOFKTBZREZKMLXLVEFGUEYSIOZVEQMIKUBPMMYLKLTTDEISMDICAGYKUA"
+                     + "CTCDOMOHWXMUUIAUBSTSLRNBZSZWNRFXWFYSSXJZVIJHIDISHPRKLKAYUPADTXQSPINQMATLPIFSVKDASC"
+                     + "TACDPBOPVHJK")
+const BARB_NYILT = ("AUFKLXABTEILUNGXVONXKURTINOWAXKURTINOWAXNORDWESTLXSEBEZXSEBEZXUAFFLIEGERSTRASZERIQTUN"
+                    + "GXDUBROWKIXDUBROWKIXOPOTSCHKAXOPOTSCHKAXUMXEINSAQTDREINULLXUHRANGETRETENXANGRIFFXINFX"
+                    + "RGTX")
+
+async fn onteszt() -> bool
+    hibak = 0
+
+    print("Enigma alapok:")
+    k1 := kulcs_v("M3", "B", "I II III", "", "", "AAA")
+    h := gepel_v(k1, "AAAAA")
+    print("  " + jel(h == "BDZGO") + " I-II-III, AAA, AAAAA → " + h + " (a klasszikus próba: BDZGO)")
+    g := enigma.epit(enigma.Beallitas(modell: 3, ukw: "B", rotorok: ["I", "II", "III"], gyuruk: [0, 0, 0],
+                                      dugok: [], alap: [0, 3, 20])) else =>
+        return false
+    allasok: [string] = []
+    for i in 0..3
+        g = enigma.gepel(g, [0]).gep
+        allasok.push(enigma.allas(g))
+    print("  " + jel(allasok == ["ADV", "AEW", "BFX"]) + " kettős léptetés: ADU → "
+          + allasok.osszefuz(" → ") + " (a középső rotor kétszer lép egymás után)")
+
+    print("Valódi háborús üzenetek:")
+    kb := kulcs_v("M3", "B", "II IV V", "02 21 12", "AV BS CG DL FU HZ IN KM OW RX", "WXC")
+    uk := enigma.uzenetkulcs_ki(kb, [enigma.ABC.keres("K"), enigma.ABC.keres("C"), enigma.ABC.keres("H")]) else => []
+    print("  " + jel(enigma.betukke(uk) == "BLA") + " Barbarossa (1941, Enigma I/M3): jelző KCH WXC-ből → "
+          + enigma.betukke(uk))
+    kb.alap = uk
+    bn := gepel_v(kb, BARB_TITKOS)
+    print("  " + jel(bn == BARB_NYILT) + " " + bn.szelet(0, 45) + "…")
+    km4 := kulcs_v("M4", "B", "Beta II IV I", "AAAV", "AT BL DF GJ HM NW OP QY RZ VX", "VJNA")
+    un := gepel_v(km4, U534_TITKOS)
+    print("  " + jel(un == U534_NYILT) + " M4 tengeralattjáró-üzenet (UKW-B vékony, Béta): "
+          + un.szelet(0, 45) + "…")
+    k6 := kulcs_v("M3", "C", "VIII II VI", "05 01 14", "AB CD EF QZ", "KUL")
+    szoveg := atiras.tortenelmi("Árvíztűrő tükörfúrógép, 2026. november 6.")
+    haj := enigma.betusor("HAJ") else => []
+    u6 := enigma.uzenet_titkosit(k6, haj, szoveg) else => enigma.Uzenet(jelzo: [], betuk: [])
+    print("  " + jel(enigma.betukke(u6.jelzo) == "FQZ"
+                     and enigma.betukke(u6.betuk) == "DZBNLDGTGRFTUPQNZJASRJQSPRYPINYOGEWMUGEIERSIGTLDLWVUCH")
+          + " VIII-II-VI, UKW-C (két rovátkás rotorok) – független referenciával egyezik")
+
+    print("Az Enigma tulajdonságai (500 véletlen kulcs × 200 betű):")
+    onmaga := 0
+    vissza := 0
+    jo_kulcs := 0
+    for t in 0..500
+        m := 3 + t % 2
+        b := enigma.sorsol(veletlen_lista(enigma.SORSOL_BAJT, 0, 256), m)
+        gg := enigma.epit(b) else =>
+            continue
+        jo_kulcs = jo_kulcs + 1
+        x := veletlen_lista(200, 0, 26)
+        y := enigma.gepel(gg, x).betuk
+        if enigma.gepel(gg, y).betuk != x
+            vissza = vissza + 1
+        for i in 0..200
+            if x[i] == y[i]
+                onmaga = onmaga + 1
+    print("  " + jel(jo_kulcs == 500) + " minden sorsolt kulcslap érvényes (" + string(jo_kulcs) + "/500)")
+    print("  " + jel(vissza == 0) + " önmaga inverze: ugyanaz a beállítás visszafejt")
+    print("  " + jel(onmaga == 0) + " egyetlen betű sem titkosult önmagává (a gép végzetes gyengesége)")
+
+    print("Átírás:")
+    print("  " + jel(enigma.betukke(szoveg) == "ARVIZTUROXTUKORFUROGEPYKETTONULLAKETTOHATXNOVEMBERXHAT")
+          + " „Árvíztűrő tükörfúrógép, 2026. november 6.” → " + enigma.betukke(szoveg))
+    print("    olvasható: " + atiras.olvashato(enigma.betukke(szoveg)))
+    mind: [int] = []
+    for i in 0..256
+        mind.push(i)
+    bv := atiras.bajtokka(atiras.bajtokbol(mind)) else => []
+    print("  " + jel(bv == mind) + " bájt → 2 betű → bájt (0..255)")
+
+    print("AES-256 (FIPS-197 C.3), AES-256-CTR (SP 800-38A F.5.5), HMAC-SHA256 (RFC 4231):")
+    a1 := aes.kulcs_beallit(hexa_v("000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"))
+    h1 := seged.hexa(aes.blokk(a1, hexa_v("00112233445566778899aabbccddeeff")))
+    print("  " + jel(h1 == "8ea2b7ca516745bfeafc49904b496089") + " blokk: " + h1)
+    a2 := aes.kulcs_beallit(hexa_v("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4"))
+    ny := hexa_v("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
+                 + "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710")
+    h2 := seged.hexa(aes.ctr(a2, hexa_v("f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"), ny))
+    print("  " + jel(h2 == ("601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c5"
+                            + "2b0930daa23de94ce87017ba2d84988ddfc9c58db67aada613c2dd08457941a6"))
+          + " CTR: 4 blokk egyezik")
+    hk := await seged.szoveg_bajtjai("Jefe") else => [0]
+    hu := await seged.szoveg_bajtjai("what do ya want for nothing?") else => [0]
+    h3 := seged.hexa(kulcs.hmac(hk, hu))
+    print("  " + jel(h3 == "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843") + " HMAC: " + h3)
+
+    print("Teljes pipe: Enigma → AES-256-CTR + HMAC → vissza:")
+    jelszo := [0x74, 0x69, 0x74, 0x6B, 0x6F, 0x73]   # "titkos"
+    so := veletlen_lista(csomag.SO_HOSSZ, 0, 256)
+    iv := veletlen_lista(csomag.IV_HOSSZ, 0, 256)
+    ukb := veletlen_lista(4, 0, 256)
+    magyar := await seged.szoveg_bajtjai(("Árvíztűrő tükörfúrógép. 😀\n").ismetel(30)) else => [0]
+    esetek: [[int]] = [[], [65], veletlen_lista(1, 0, 256), veletlen_lista(1000, 0, 256), magyar]
+    nevek := ["üres", "1 bájt", "1 véletlen bájt", "1000 véletlen bájt", "UTF-8 szöveg"]
+    for kezi in [false, true]
+        for i, adat in esetek
+            e := csomag.titkosit(adat, csomag.MOD_FAJL, jelszo, km4, kezi, ukb, so, iv) else hb =>
+                print("  ✖ " + nevek[i] + ": " + hb)
+                hibak = hibak + 1
+                continue
+            v := csomag.visszafejt(e.bajtok, jelszo, km4, kezi) else hb =>
+                print("  ✖ " + nevek[i] + ": " + hb)
+                hibak = hibak + 1
+                continue
+            forras := "jelszóból"
+            if kezi
+                forras = "kulcslap"
+            print("  " + jel(v.adat == adat) + " " + nevek[i] + " [" + forras + "]: " + string(len(adat))
+                  + " → " + string(len(e.bajtok)) + " bájt, bitre azonos")
+    es := csomag.titkosit(szoveg, csomag.MOD_SZOVEG, jelszo, km4, false, ukb, so, iv) else => csomag.Eredmeny(bajtok: [], napi: km4, jelzo: [], betuszam: 0)
+    vs := csomag.visszafejt(es.bajtok, jelszo, km4, false) else => csomag.Visszafejtett(adat: [], mod: 0, napi: km4, uzenetkulcs: [], kezi: false)
+    print("  " + jel(vs.adat == szoveg and vs.mod == csomag.MOD_SZOVEG) + " szöveg mód (átírt betűk)")
+
+    print("Hibás kulcsok és sérült adat:")
+    e3 := csomag.titkosit(magyar, csomag.MOD_FAJL, jelszo, km4, true, ukb, so, iv) else => csomag.Eredmeny(bajtok: [], napi: km4, jelzo: [], betuszam: 0)
+    hj := csomag.visszafejt(e3.bajtok, [0x78], km4, true) else => csomag.Visszafejtett(adat: [-1], mod: 0, napi: km4, uzenetkulcs: [], kezi: false)
+    print("  " + jel(hj.adat == [-1]) + " hibás jelszó: a HMAC elutasítja")
+    rossz := km4
+    rossz.dugok = ["AT", "BL", "DF", "GJ", "HM", "NW", "OP", "QY", "RZ", "VS"]
+    hk2 := csomag.visszafejt(e3.bajtok, jelszo, rossz, true) else e =>
+        print("    (" + e + ")")
+        csomag.Visszafejtett(adat: [-1], mod: 0, napi: km4, uzenetkulcs: [], kezi: false)
+    print("  " + jel(hk2.adat == [-1]) + " jó jelszó, de egy dugó rossz helyen: a lenyomat elutasítja")
+    nk := csomag.visszafejt(e3.bajtok, jelszo, km4, false) else => csomag.Visszafejtett(adat: [-1], mod: 0, napi: km4, uzenetkulcs: [], kezi: false)
+    print("  " + jel(nk.adat == [-1]) + " kulcslappal titkosított fájl kulcslap nélkül: elutasítva")
+    serult := e3.bajtok
+    serult[csomag.FEJ_HOSSZ + 10] = bit.valt(serult[csomag.FEJ_HOSSZ + 10], 2)
+    sv := csomag.visszafejt(serult, jelszo, km4, true) else => csomag.Visszafejtett(adat: [-1], mod: 0, napi: km4, uzenetkulcs: [], kezi: false)
+    print("  " + jel(sv.adat == [-1]) + " egy átbillentett bit: a HMAC elutasítja")
+
+    if hibak == 0
+        print("Minden teszt sikeres.")
+        return true
+    print(string(hibak) + " teszt hibás.")
+    return false
+
+# ── interaktív menü ──────────────────────────────────────────────────────────
+
+fn menu()
+    print("")
+    print("  ── ENIGMA M4/M3 + AES-256 ──────────────────────────")
+    if van_kezi
+        print("  napi kulcs: " + enigma.leiras(napi))
+    else
+        print("  napi kulcs: nincs megadva (Enigma+AES-nél a jelszóból származik)")
+    print("  1  napi kulcs megadása (kulcslap)")
+    print("  2  véletlen kulcslap sorsolása")
+    print("  3  rádióüzenet írása (csak Enigma)")
+    print("  4  rádióüzenet olvasása")
+    print("  5  gépelés a gépen (alapállásból, lámpák)")
+    print("  6  szöveg titkosítása Enigma + AES (hexa)")
+    print("  7  hexa visszafejtése")
+    print("  8  fájl titkosítása Enigma + AES")
+    print("  9  fájl visszafejtése")
+    print("  0  önteszt")
+    print("  t  napi kulcs törlése      q  kilépés")
+    print("")
+
+async fn kulcs_bekeres() -> !
+    print("Napi kulcs (üres mező: alapérték).")
+    gep := await beolvas("Géptípus [M4/M3] (üres: a rotorok számából):")
+    rot := await beolvas("Rotorok balról jobbra (pl. Beta II IV I, vagy II IV V):")
+    ukw := await beolvas("Fordítóhenger [B/C] (üres: B):")
+    gy := await beolvas("Gyűrűállás (pl. AAAV vagy 01 01 01 22; üres: mind 01):")
+    du := await beolvas("Dugók (pl. AT BL DF GJ HM NW OP QY RZ VX; üres: nincs):")
+    al := await beolvas("Alapállás (pl. VJNA; üres: mind A):")
+    napi = try enigma.ertelmez(gep, ukw, rot, gy, du, al)
+    van_kezi = true
+    print("✔ " + enigma.leiras(napi))
+
+async fn menupont(v: string) -> !
+    if v == "1"
+        try await kulcs_bekeres()
+    elif v == "2"
+        m := await beolvas("Géptípus [M4/M3] (üres: M4):")
+        gep_arg = m
+        b := await kulcslap(modell_arg())
+        if (await beolvas("Legyen ez a napi kulcs? [i/n]")).levag().kisbetus() == "i"
+            napi = b
+            van_kezi = true
+    elif v == "3"
+        s := await bekezdes("Szöveg:")
+        try await radio_ir(s)
+    elif v == "4"
+        s := await bekezdes("Rádióüzenet (jelző + csoportok):")
+        try await radio_olvas(s)
+    elif v == "5"
+        s := await beolvas("Betűk:")
+        try gep_gepel(s)
+    elif v == "6"
+        s := await bekezdes("Szöveg:")
+        b := atiras.tortenelmi(s)
+        print("átírva: " + enigma.betukke(b))
+        cs := try await titkosit_adat(b, csomag.MOD_SZOVEG)
+        print("Titkosított (hexa):")
+        print(seged.hexa(cs))
+    elif v == "7"
+        h := await bekezdes("Titkosított hexa:")
+        cs := try seged.hexabol(h)
+        r := try await visszafejt_adat(cs)
+        if r.mod == csomag.MOD_SZOVEG
+            s := enigma.betukke(r.adat)
+            print("Szöveg: " + atiras.csoportok(s, 5))
+            print("olvasható: " + atiras.olvashato(s))
+        else
+            s := try await seged.bajtok_szovegge(r.adat)
+            print("Tartalom (fájl módú adat):")
+            print(s)
+    elif v == "8"
+        be := await beolvas("Bemeneti fájl:")
+        ki := await beolvas("Kimeneti fájl (üres: " + be + ".enx):")
+        if ki == ""
+            ki = be + ".enx"
+        try await fajl_titkosit(be, ki)
+    elif v == "9"
+        be := await beolvas("Titkosított fájl:")
+        alap := be + ".ki"
+        if be.vegzodik(".enx")
+            alap = be.szelet(0, len(be) - 4)
+            if fajl.letezik(alap)
+                alap = alap + ".ki"
+        ki := await beolvas("Kimeneti fájl (üres: " + alap + "):")
+        if ki == ""
+            ki = alap
+        try await fajl_visszafejt(be, ki)
+    elif v == "0"
+        ok := await onteszt()
+        if ok
+            return
+    elif v == "t"
+        van_kezi = false
+        print("napi kulcs törölve")
+    else
+        print("? ismeretlen menüpont: " + v)
+
+async fn interaktiv()
+    menu()
+    while true
+        v := (await beolvas("Választás (0–9, m: menü, q: kilépés):")).levag().kisbetus()
+        if v == ""
+            continue
+        if v == "q" or v == "k" or v == "x"
+            print("Viszlát!")
+            return
+        if v == "m" or v == "?" or v == "h"
+            menu()
+            continue
+        await menupont(v) else e =>
+            print("✖ hiba: " + e)
+
+# ── parancssor ───────────────────────────────────────────────────────────────
+
+fn hibaval_kilep(e: string)
+    print("✖ hiba: " + e)
+    io.kilep(1)
+
+fn main()
+    nyers := io.argumentumok()
+    args: [string] = []
+    opciok: {string: string} = {}
+    ertekes := ["-j", "-u", "--gep", "--ukw", "--rotorok", "--gyuruk", "--dugok", "--alap"]
+    i := 0
+    while i < len(nyers)
+        if ertekes.tartalmaz(nyers[i]) and i + 1 < len(nyers)
+            opciok[nyers[i]] = nyers[i + 1]
+            i = i + 2
+        else
+            args.push(nyers[i])
+            i = i + 1
+    jelszo_arg = opciok.kap("-j", "")
+    uk_arg = opciok.kap("-u", "")
+    gep_arg = opciok.kap("--gep", "")
+    if opciok.van("--rotorok")
+        napi = enigma.ertelmez(gep_arg, opciok.kap("--ukw", ""), opciok["--rotorok"],
+                               opciok.kap("--gyuruk", ""), opciok.kap("--dugok", ""),
+                               opciok.kap("--alap", "")) else e =>
+            hibaval_kilep("napi kulcs: " + e)
+            napi
+        van_kezi = true
+    elif opciok.van("--ukw") or opciok.van("--gyuruk") or opciok.van("--dugok") or opciok.van("--alap")
+        hibaval_kilep("a napi kulcshoz a --rotorok is kell")
+
+    if len(args) == 0
+        await interaktiv()
+        return
+
+    parancs := args[0]
+    szoveg := args.szelet(1, len(args)).osszefuz(" ")
+    if parancs == "titkosit" and len(args) == 3
+        await fajl_titkosit(args[1], args[2]) else e => hibaval_kilep(e)
+    elif parancs == "visszafejt" and len(args) == 3
+        await fajl_visszafejt(args[1], args[2]) else e => hibaval_kilep(e)
+    elif parancs == "uzenet"
+        if szoveg == ""
+            szoveg = await mind_beolvas()
+        await radio_ir(szoveg) else e => hibaval_kilep(e)
+    elif parancs == "olvas"
+        if szoveg == ""
+            szoveg = await mind_beolvas()
+        await radio_olvas(szoveg) else e => hibaval_kilep(e)
+    elif parancs == "gep" and len(args) >= 2
+        gep_gepel(szoveg) else e => hibaval_kilep(e)
+    elif parancs == "kulcslap"
+        await kulcslap(modell_arg())
+    elif parancs == "onteszt"
+        if not await onteszt()
+            io.kilep(1)
+    else
+        sugo()
+        io.kilep(1)
